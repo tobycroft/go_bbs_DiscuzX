@@ -15,7 +15,7 @@ require (
 	github.com/tobycroft/AossGoSdk v1.29.0
 	github.com/tobycroft/Calc v1.3.5
 	github.com/tobycroft/TuuzNet v1.13.5
-	github.com/tobycroft/gorose-pro v1.18.1
+	github.com/tobycroft/gorose-pro v1.18.3
 	github.com/yangyin5127/go-xss v1.3.2
 	go.mongodb.org/mongo-driver/v2 v2.10.1
 )
