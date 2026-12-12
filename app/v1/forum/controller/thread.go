@@ -1,0 +1,172 @@
+package controller
+
+import (
+	"strconv"
+
+	"github.com/gin-gonic/gin"
+	authmodel "main.go/app/v1/auth/model"
+	forummodel "main.go/app/v1/forum/model"
+	"main.go/extend/AossTempUrl"
+	"main.go/tuuz"
+	"main.go/tuuz/RET"
+)
+
+func ThreadController(route *gin.RouterGroup) {
+	route.GET("/:tid", threadDetail)
+}
+
+// threadDetail 主题详情：主题 + 楼层（含正文、作者、附件临时地址）
+func threadDetail(c *gin.Context) {
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	page := 1
+	limit := 20
+	if n, e := strconv.Atoi(c.Query("page")); e == nil && n > 0 && n <= 10000 {
+		page = n
+	}
+	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 100 {
+		limit = n
+	}
+
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+
+	go forummodel.Api_incr_views(tid)
+
+	total := forummodel.Api_post_count(tid)
+	posts := forummodel.Api_posts(tid, page, limit)
+
+	// 楼层正文
+	pids := make([]interface{}, 0, len(posts))
+	uids := map[int64]bool{}
+	for _, p := range posts {
+		pids = append(pids, p["pid"])
+		if uid, ok := forummodel.ToInt64Export(p["author_uid"]); ok {
+			uids[uid] = true
+		}
+	}
+	fields := forummodel.Api_post_fields(pids)
+
+	// 作者信息（头像/用户名/组）
+	authors := map[int64]map[string]interface{}{}
+	if len(uids) > 0 {
+		uidsList := make([]interface{}, 0, len(uids))
+		for u := range uids {
+			uidsList = append(uidsList, u)
+		}
+		db := tuuz.Db().Table("bbs_member")
+		db.WhereIn("uid", uidsList)
+		members, _ := db.Get()
+		for _, m := range members {
+			if u, ok := forummodel.ToInt64Export(m["uid"]); ok {
+				authors[u] = m
+			}
+		}
+	}
+
+	// 附件 → 临时地址
+	attaches := forummodel.Api_attachments(tid)
+	attachList := make([]map[string]interface{}, 0, len(attaches))
+	for _, a := range attaches {
+		h, _ := a["aoss_md5"].(string)
+		attachList = append(attachList, map[string]interface{}{
+			"id":          a["id"],
+			"pid":         a["pid"],
+			"name":        a["name"],
+			"url":         AossTempUrl.Get(h),
+			"image_count": a["image_count"],
+		})
+	}
+	// 正文里的 AOSS 直链替换为临时地址
+	rewriter := func(html interface{}) interface{} {
+		s, _ := html.(string)
+		if s == "" {
+			return s
+		}
+		return AossTempUrl.RewriteHtml(s)
+	}
+
+	postList := make([]map[string]interface{}, 0, len(posts))
+	for _, p := range posts {
+		pid, _ := forummodel.ToInt64Export(p["pid"])
+		authorUid, _ := forummodel.ToInt64Export(p["author_uid"])
+		f := fields[pid]
+		item := map[string]interface{}{
+			"pid":         p["pid"],
+			"tid":         p["tid"],
+			"position":    p["position"],
+			"author_uid":  p["author_uid"],
+			"author_name": p["author_name"],
+			"dateline":    p["dateline"],
+			"subject":     p["subject"],
+			"quote_pid":   p["quote_pid"],
+			"image_count": p["image_count"],
+			"content_html": rewriter(func() interface{} {
+				if f != nil {
+					return f["content_html"]
+				}
+				return ""
+			}()),
+		}
+		if a := authors[authorUid]; a != nil {
+			avHash := ""
+			if prof := authmodel.ProfileFind(a["uid"]); prof != nil {
+				avHash, _ = prof["avatar_hash"].(string)
+			}
+			item["author"] = map[string]interface{}{
+				"uid":        a["uid"],
+				"username":   a["username"],
+				"group_name": a["group_name"],
+				"credits":    a["credits"],
+				"avatar_url": AossTempUrl.Get(avHash),
+			}
+		} else {
+			item["author"] = map[string]interface{}{
+				"uid":        p["author_uid"],
+				"username":   p["author_name"],
+				"avatar_url": "",
+			}
+		}
+		postList = append(postList, item)
+	}
+
+	// 主题正文
+	tf := forummodel.Api_field(tid)
+	threadOut := map[string]interface{}{
+		"tid":          thread["tid"],
+		"fid":          thread["fid"],
+		"typeid":       thread["typeid"],
+		"type_name":    thread["type_name"],
+		"title":        thread["title"],
+		"author_uid":   thread["author_uid"],
+		"author_name":  thread["author_name"],
+		"dateline":     thread["dateline"],
+		"lastpost":     thread["lastpost"],
+		"replies":      thread["replies"],
+		"views":        thread["views"],
+		"displayorder": thread["displayorder"],
+		"digest":       thread["digest"],
+		"is_poll":      thread["is_poll"],
+		"content_html": rewriter(func() interface{} {
+			if tf != nil {
+				return tf["content_html"]
+			}
+			return ""
+		}()),
+	}
+
+	RET.Success(c, 0, map[string]interface{}{
+		"thread":      threadOut,
+		"posts":       postList,
+		"attachments": attachList,
+		"total":       total,
+		"page":        page,
+		"pageCount":   (int(total) + limit - 1) / limit,
+	}, nil)
+}

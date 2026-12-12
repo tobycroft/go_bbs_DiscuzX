@@ -1,0 +1,30 @@
+package v1
+
+import (
+	"github.com/gin-gonic/gin"
+	authcontroller "main.go/app/v1/auth/controller"
+	forumcontroller "main.go/app/v1/forum/controller"
+	usercontroller "main.go/app/v1/user/controller"
+)
+
+// V1Router /v1 全部业务路由
+func V1Router(route *gin.RouterGroup) {
+	// 认证（公开）
+	authcontroller.AuthController(route.Group("auth"))
+
+	// 论坛（公开读）
+	forumcontroller.ForumController(route.Group("forum"))
+
+	// 主题（公开读 + 登录态写）
+	forumcontroller.ThreadController(route.Group("thread"))
+	forumcontroller.ThreadWriteController(route.Group("thread"))
+
+	// 用户中心（内部区分公开/登录态）
+	usercontroller.UserController(route.Group("user"))
+
+	// 互动（登录态）
+	usercontroller.InteractController(route.Group("interact"))
+
+	// 上传（登录态）
+	usercontroller.UploadController(route.Group("upload"))
+}

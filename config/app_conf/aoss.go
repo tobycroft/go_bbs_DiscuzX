@@ -1,0 +1,14 @@
+package app_conf
+
+import ConfEnv "main.go/tuuz/ConfEnv"
+
+// AOSS V3 凭证（.env 的 AOSS_SECRET），用于：
+// 1. 编辑器/头像图片上传（NewV3File）
+// 2. 图片展示临时地址签发（GetTempUrl）
+var AossSecret = ConfEnv.Or("", "AOSS_SECRET")
+
+// 图片所在 bucket（迁移数据在 stb_forum，头像在 stb_avatar；新上传默认 stb_forum）
+var AossBucketImage = ConfEnv.Or("", "AOSS_BUCKET_IMAGE")
+
+// 临时地址有效期（秒），最长 604800；默认 24h
+var AossTempUrlTTL = ConfEnv.Or("", "AOSS_TEMP_URL_TTL")

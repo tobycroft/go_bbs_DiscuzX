@@ -1,0 +1,284 @@
+package model
+
+import (
+	"time"
+
+	"main.go/tuuz"
+	"main.go/tuuz/Log"
+	"main.go/tuuz/database"
+)
+
+const threadTable = "bbs_thread"
+const threadFieldTable = "bbs_threadfield"
+const postTable = "bbs_post"
+const postFieldTable = "bbs_postfield"
+const attachTable = "bbs_attachment"
+
+// ---------- 主题列表（游标分页，禁深 OFFSET） ----------
+
+// Api_list_by_forum 版块主题列表：cursor 为上一页最后一条的 (lastpost, tid)
+func Api_list_by_forum(fid interface{}, lastpost string, lastTid int64, typeid int64, limit int) []map[string]interface{} {
+	db := tuuz.Db().Table(threadTable)
+	db.Where(map[string]interface{}{"fid": fid})
+	if typeid > 0 {
+		db.Where(map[string]interface{}{"typeid": typeid})
+	}
+	if lastpost != "" {
+		db.Where("(lastpost < ? OR (lastpost = ? AND tid < ?))", lastpost, lastpost, lastTid)
+	}
+	db.OrderBy("displayorder desc")
+	db.OrderBy("lastpost desc")
+	db.OrderBy("tid desc")
+	db.Limit(limit)
+	ret, err := db.Get()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	return toMaps(ret)
+}
+
+// Api_list_by_author 用户主题列表（空间页）
+func Api_list_by_author(uid interface{}, beforeTid int64, limit int) []map[string]interface{} {
+	db := tuuz.Db().Table(threadTable)
+	db.Where(map[string]interface{}{"author_uid": uid})
+	if beforeTid > 0 {
+		db.Where("tid < ?", beforeTid)
+	}
+	db.OrderBy("tid desc")
+	db.Limit(limit)
+	ret, err := db.Get()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	return toMaps(ret)
+}
+
+// Api_find_thread 主题详情（瘦表）
+func Api_find_thread(tid interface{}) map[string]interface{} {
+	db := tuuz.Db().Table(threadTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	ret, err := db.First()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	if ret == nil {
+		return nil
+	}
+	return map[string]interface{}(ret)
+}
+
+// Api_field 主题正文
+func Api_field(tid interface{}) map[string]interface{} {
+	db := tuuz.Db().Table(threadFieldTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	ret, err := db.First()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	if ret == nil {
+		return nil
+	}
+	return map[string]interface{}(ret)
+}
+
+// Api_posts 楼层列表（按 position 分页）
+func Api_posts(tid interface{}, page, limit int) []map[string]interface{} {
+	db := tuuz.Db().Table(postTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	db.OrderBy("position asc")
+	db.Limit(limit)
+	db.Offset((page - 1) * limit)
+	ret, err := db.Get()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	return toMaps(ret)
+}
+
+// Api_post_count 楼层总数
+func Api_post_count(tid interface{}) int64 {
+	db := tuuz.Db().Table(postTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	n, err := db.Count()
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// Api_post_fields 批量楼层正文（keyed by pid）
+func Api_post_fields(pids []interface{}) map[int64]map[string]interface{} {
+	if len(pids) == 0 {
+		return nil
+	}
+	db := tuuz.Db().Table(postFieldTable)
+	db.WhereIn("pid", pids)
+	ret, err := db.Get()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	out := map[int64]map[string]interface{}{}
+	for _, r := range ret {
+		if pid, ok := ToInt64Export(r["pid"]); ok {
+			out[pid] = map[string]interface{}(r)
+		}
+	}
+	return out
+}
+
+// Api_attachments 主题附件
+func Api_attachments(tid interface{}) []map[string]interface{} {
+	db := tuuz.Db().Table(attachTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	ret, err := db.Get()
+	if err != nil {
+		return nil
+	}
+	return toMaps(ret)
+}
+
+// ---------- 发帖 / 回复（database/sql 事务） ----------
+
+// Tx_create_thread 新建主题：首帖 pid == tid，返回 tid
+func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string) (int64, error) {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	tx, err := database.Database.GetExecuteDB().Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec("INSERT INTO "+threadTable+
+		" (fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, created_at, updated_at)"+
+		" VALUES (?,?,?,?,?,?,?,?,?,0,1,?,?)",
+		fid, typeid, typeName, title, uid, authorName, now, now, authorName, now, now)
+	if err != nil {
+		return 0, err
+	}
+	tid, _ := res.LastInsertId()
+	// 首帖：pid == tid（新帖 tid 在 2000 万+，与迁移 pid（<6400 万）不冲突）
+	if _, err = tx.Exec("INSERT INTO "+postTable+
+		" (tid, position, pid, author_uid, author_name, dateline, subject, quote_pid, image_count, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+		tid, 1, tid, uid, authorName, now, title, 0, 0, now); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("INSERT INTO "+threadFieldTable+" (tid, content_html, content_text) VALUES (?,?,?)", tid, contentHTML, contentText); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("INSERT INTO "+postFieldTable+" (pid, content_html, content_text) VALUES (?,?,?)", tid, contentHTML, contentText); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE bbs_forum SET threads = threads + 1, posts = posts + 1 WHERE fid = ?", fid); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE bbs_member_count SET threads = threads + 1 WHERE uid = ?", uid); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return tid, nil
+}
+
+// Tx_reply 回帖：position = MAX(position)+1，返回 pid
+func Tx_reply(tid int64, uid interface{}, authorName, subject, contentHTML, contentText string, quotePid int64, imageCount int) (int64, error) {
+	now := time.Now().Format("2006-01-02 15:04:05")
+	tx, err := database.Database.GetExecuteDB().Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var maxPos int64
+	if err = tx.QueryRow("SELECT COALESCE(MAX(position),1) FROM "+postTable+" WHERE tid = ? FOR UPDATE", tid).Scan(&maxPos); err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec("INSERT INTO "+postTable+
+		" (tid, position, pid, author_uid, author_name, dateline, subject, quote_pid, image_count, created_at) VALUES (?,?,NULL,?,?,?,?,?,?,?)",
+		tid, maxPos+1, uid, authorName, now, subject, quotePid, imageCount, now)
+	if err != nil {
+		return 0, err
+	}
+	pid, _ := res.LastInsertId()
+	if _, err = tx.Exec("INSERT INTO "+postFieldTable+" (pid, content_html, content_text) VALUES (?,?,?)", pid, contentHTML, contentText); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE bbs_forum f JOIN bbs_thread t ON t.fid = f.fid SET f.posts = f.posts + 1 WHERE t.tid = ?", tid); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE "+threadTable+" SET replies = replies + 1, lastpost = ?, lastposter = ? WHERE tid = ?", now, authorName, tid); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE bbs_member_count SET replies = replies + 1 WHERE uid = ?", uid); err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return pid, nil
+}
+
+// Api_incr_views 浏览数 +1（失败忽略）
+func Api_incr_views(tid interface{}) {
+	_, _ = tuuz.Db().Table(threadTable).Where(map[string]interface{}{"tid": tid}).Increment("views", 1)
+}
+
+// Api_set_displayorder 置顶 / 删除(-1)
+func Api_set_displayorder(tid interface{}, level int) bool {
+	db := tuuz.Db().Table(threadTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	db.Data(map[string]interface{}{"displayorder": level, "updated_at": time.Now().Format("2006-01-02 15:04:05")})
+	_, err := db.Update()
+	return err == nil
+}
+
+// Api_set_digest 精华
+func Api_set_digest(tid interface{}, level int) bool {
+	db := tuuz.Db().Table(threadTable)
+	db.Where(map[string]interface{}{"tid": tid})
+	db.Data(map[string]interface{}{"digest": level, "updated_at": time.Now().Format("2006-01-02 15:04:05")})
+	_, err := db.Update()
+	return err == nil
+}
+
+// ToInt64Export 包外可用的数值转换
+func ToInt64Export(v interface{}) (int64, bool) {
+	return toInt64(v)
+}
+
+// toInt64 通用数值转换
+func toInt64(v interface{}) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case uint64:
+		return int64(x), true
+	case float64:
+		return int64(x), true
+	case []byte:
+		var n int64
+		for _, c := range string(x) {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			n = n*10 + int64(c-'0')
+		}
+		return n, true
+	case string:
+		var n int64
+		for _, c := range x {
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			n = n*10 + int64(c-'0')
+		}
+		return n, true
+	}
+	return 0, false
+}

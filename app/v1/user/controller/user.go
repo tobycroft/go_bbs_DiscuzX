@@ -1,0 +1,396 @@
+package controller
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	authmodel "main.go/app/v1/auth/model"
+	forummodel "main.go/app/v1/forum/model"
+	"main.go/common/BaseController"
+	"main.go/common/BaseModel/CommonModel"
+	"main.go/extend/AossTempUrl"
+	"main.go/tuuz/Input"
+	"main.go/tuuz/RET"
+)
+
+// UserController 用户中心路由（公开的 space/info 不挂登录态）
+func UserController(route *gin.RouterGroup) {
+	route.GET("/:uid", info)
+	route.GET("/:uid/threads", space)
+
+	// 以下需要登录态
+	authed := route.Group("", BaseController.LoginedController())
+	{
+		authed.GET("/profile", profile)
+		authed.PUT("/profile", updateProfile)
+		authed.POST("/avatar", avatar)
+		authed.GET("/threads", myThreads)
+		authed.GET("/replies", myReplies)
+		authed.GET("/favorites", myFavorites)
+		authed.GET("/friends", friends)
+		authed.GET("/friend_applies", friendApplies)
+		authed.GET("/pokes", pokes)
+		authed.GET("/credits", credits)
+		authed.GET("/notifications", notifications)
+		authed.GET("/notifications/unread", unread)
+		authed.PUT("/notifications/read_all", readAll)
+		authed.PUT("/notifications/:id/read", readOne)
+	}
+}
+
+func publicUser(uid int64) map[string]interface{} {
+	user := authmodel.Api_find(uid)
+	if user == nil {
+		return nil
+	}
+	delete(user, "password_hash")
+	delete(user, "salt")
+	delete(user, "email")
+	prof := authmodel.ProfileFind(uid)
+	avatar := ""
+	if prof != nil {
+		avatar = AossTempUrl.Get(str(prof["avatar_hash"]))
+	}
+	return map[string]interface{}{
+		"uid":        user["uid"],
+		"username":   user["username"],
+		"group_name": user["group_name"],
+		"credits":    user["credits"],
+		"regdate":    user["regdate"],
+		"avatar_url": avatar,
+		"bio":        profV(prof, "bio"),
+		"location":   profV(prof, "location"),
+		"gender":     profV(prof, "gender"),
+		"birthday":   profV(prof, "birthday"),
+	}
+}
+
+func profV(prof map[string]interface{}, key string) interface{} {
+	if prof == nil {
+		return nil
+	}
+	return prof[key]
+}
+
+func str(v interface{}) string {
+	if v == nil {
+		return ""
+	}
+	if s, ok := v.(string); ok {
+		return s
+	}
+	return ""
+}
+
+// info 他人空间信息（含计数）
+func info(c *gin.Context) {
+	uid, err := strconv.ParseInt(c.Param("uid"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "uid 参数错误")
+		return
+	}
+	u := publicUser(uid)
+	if u == nil {
+		RET.Fail(c, 404, nil, "用户不存在")
+		return
+	}
+	u["threads"] = countOf("bbs_member_count", "threads", uid)
+	u["replies"] = countOf("bbs_member_count", "replies", uid)
+	RET.Success(c, 0, u, nil)
+}
+
+func countOf(table, col string, uid interface{}) int64 {
+	v, err := CommonModel.RawQueryValue("SELECT "+col+" FROM "+table+" WHERE uid = ?", uid)
+	if err != nil {
+		return 0
+	}
+	n, _ := toInt64(v)
+	return n
+}
+
+func toInt64(v interface{}) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case int:
+		return int64(x), true
+	case uint64:
+		return int64(x), true
+	case float64:
+		return int64(x), true
+	}
+	return 0, false
+}
+
+// space 他人主题列表
+func space(c *gin.Context) {
+	uid, err := strconv.ParseInt(c.Param("uid"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "uid 参数错误")
+		return
+	}
+	beforeTid := queryInt(c, "before_tid")
+	list := forummodel.Api_list_by_author(uid, beforeTid, 20)
+	hasMore := false
+	if len(list) >= 20 {
+		hasMore = true
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": list, "has_more": hasMore}, nil)
+}
+
+// profile 当前用户完整信息
+func profile(c *gin.Context) {
+	uid := headerUid(c)
+	if uid <= 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return
+	}
+	u := publicUser(uid)
+	if u == nil {
+		RET.Fail(c, -1, "Auth_fail", "用户不存在")
+		return
+	}
+	u["threads"] = countOf("bbs_member_count", "threads", uid)
+	u["replies"] = countOf("bbs_member_count", "replies", uid)
+	RET.Success(c, 0, u, nil)
+}
+
+// updateProfile 更新资料
+func updateProfile(c *gin.Context) {
+	uid := headerUid(c)
+	if uid <= 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return
+	}
+	data := map[string]interface{}{}
+	if c.PostForm("gender") != "" {
+		data["gender"] = InputToInt(c.PostForm("gender"))
+	}
+	if c.PostForm("location") != "" {
+		data["location"] = c.PostForm("location")
+	}
+	if c.PostForm("bio") != "" {
+		data["bio"] = c.PostForm("bio")
+	}
+	if c.PostForm("birthday") != "" {
+		data["birthday"] = c.PostForm("birthday")
+	}
+	if len(data) == 0 {
+		RET.Fail(c, 400, nil, "没有需要更新的内容")
+		return
+	}
+	if authmodel.ProfileUpdate(uid, data) {
+		RET.Success(c, 0, nil, "已保存")
+	} else {
+		RET.Fail(c, 500, nil, "保存失败")
+	}
+}
+
+// avatar 上传头像（前端上传后把临时地址与 hash 传过来落库）
+func avatar(c *gin.Context) {
+	uid := headerUid(c)
+	if uid <= 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return
+	}
+	hash, ok := Input.Post("hash", c, false)
+	if !ok || str(hash) == "" {
+		RET.Fail(c, 400, nil, "缺少 hash 参数")
+		return
+	}
+	url := c.PostForm("url")
+	if !authmodel.ProfileUpdate(uid, map[string]interface{}{
+		"avatar_hash": str(hash),
+		"avatar_url":  str(url),
+	}) {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"avatar_url": AossTempUrl.Get(str(hash))}, "头像已更新")
+}
+
+// ---------- 我的列表 ----------
+
+func myThreads(c *gin.Context) {
+	uid := headerUid(c)
+	list := forummodel.Api_list_by_author(uid, int64(queryInt(c, "before_tid")), 20)
+	RET.Success(c, 0, map[string]interface{}{"list": list, "has_more": len(list) >= 20}, nil)
+}
+
+func myReplies(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT p.pid, p.tid, t.title AS thread_title, p.dateline, LEFT(pf.content_text, 120) AS summary
+		FROM bbs_post p
+		LEFT JOIN bbs_postfield pf ON pf.pid = p.pid
+		LEFT JOIN bbs_thread t ON t.tid = p.tid
+		WHERE p.author_uid = ? AND p.position > 1
+		ORDER BY p.pid DESC LIMIT 20`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows, "has_more": false}, nil)
+}
+
+func myFavorites(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT f.item_id AS tid, t.title, f.dateline
+		FROM bbs_favorite f LEFT JOIN bbs_thread t ON t.tid = f.item_id
+		WHERE f.uid = ? AND f.fav_type = 1
+		ORDER BY f.id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+func friends(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT f.friend_uid, m.username AS friend_name, m.group_id,
+		COALESCE(p.avatar_hash,'') AS avatar_hash
+		FROM bbs_friend f
+		LEFT JOIN bbs_member m ON m.uid = f.friend_uid
+		LEFT JOIN bbs_member_profile p ON p.uid = f.friend_uid
+		WHERE f.uid = ? ORDER BY f.id DESC LIMIT 200`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	// 头像换临时地址
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, r := range rows {
+		r["friend_avatar"] = AossTempUrl.Get(str(r["avatar_hash"]))
+		delete(r, "avatar_hash")
+		out = append(out, r)
+	}
+	RET.Success(c, 0, out, nil)
+}
+
+func friendApplies(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT a.id, a.uid, a.message, a.dateline, m.username AS apply_name
+		FROM bbs_friend_apply a LEFT JOIN bbs_member m ON m.uid = a.uid
+		WHERE a.to_uid = ? AND a.status = 0 ORDER BY a.id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, rows, nil)
+}
+
+func pokes(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT id, uid AS other_uid, '' AS direction, dateline FROM bbs_poke WHERE to_uid = ? ORDER BY id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+func credits(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT id, action, delta, credits_after, remark, dateline
+		FROM bbs_credit_log WHERE uid = ? ORDER BY id DESC LIMIT 100`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+// ---------- 通知 ----------
+
+func notifications(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT n.id, n.type, n.actor_uid, n.item_type, n.item_id, n.content, n.is_read, n.dateline,
+		m.username AS actor_name, COALESCE(p.avatar_hash,'') AS actor_hash
+		FROM bbs_notification n
+		LEFT JOIN bbs_member m ON m.uid = n.actor_uid
+		LEFT JOIN bbs_member_profile p ON p.uid = n.actor_uid
+		WHERE n.uid = ? ORDER BY n.id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, r := range rows {
+		r["actor_avatar"] = AossTempUrl.Get(str(r["actor_hash"]))
+		delete(r, "actor_hash")
+		out = append(out, r)
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": out}, nil)
+}
+
+func unread(c *gin.Context) {
+	uid := headerUid(c)
+	var n int64
+	v, _ := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_notification WHERE uid = ? AND is_read = 0", uid)
+	n, _ = toInt64(v)
+	RET.Success(c, 0, map[string]interface{}{"count": n}, nil)
+}
+
+func readAll(c *gin.Context) {
+	uid := headerUid(c)
+	if _, err := CommonModel.RawExec("UPDATE bbs_notification SET is_read = 1 WHERE uid = ?", uid); err != nil {
+		RET.Fail(c, 500, nil, "操作失败")
+		return
+	}
+	RET.Success(c, 0, nil, "已全部标记为已读")
+}
+
+func readOne(c *gin.Context) {
+	uid := headerUid(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "id 参数错误")
+		return
+	}
+	if _, err := CommonModel.RawExec("UPDATE bbs_notification SET is_read = 1 WHERE uid = ? AND id = ?", uid, id); err != nil {
+		RET.Fail(c, 500, nil, "操作失败")
+		return
+	}
+	RET.Success(c, 0, nil, "已读")
+}
+
+// ---------- 工具 ----------
+
+func headerUid(c *gin.Context) int64 {
+	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return uid
+}
+
+// InputToStr 任意输入转字符串
+func InputToStr(v interface{}) string {
+	switch x := v.(type) {
+	case string:
+		return strings.TrimSpace(x)
+	case nil:
+		return ""
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case int:
+		return strconv.Itoa(x)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	default:
+		return ""
+	}
+}
+
+func queryInt(c *gin.Context, key string) int64 {
+	n, _ := strconv.ParseInt(c.Query(key), 10, 64)
+	return n
+}
+
+func InputToInt(v interface{}) int64 {
+	n, _ := strconv.ParseInt(InputToStr(v), 10, 64)
+	return n
+}
