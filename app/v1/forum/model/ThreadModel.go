@@ -147,15 +147,14 @@ func Api_post_fields(pids []interface{}) map[int64]map[string]interface{} {
 	return out
 }
 
-// Api_attachments 主题附件
+// Api_attachments 主题附件：只返回已上传到 AOSS、可按 md5+bucket 签发 file 地址的记录
 func Api_attachments(tid interface{}) []map[string]interface{} {
-	db := tuuz.Db().Table(attachTable)
-	db.Where(map[string]interface{}{"tid": tid})
-	ret, err := db.Get()
+	rows, err := CommonModel.RawQuery("SELECT id, pid, name, aoss_md5, aoss_bucket FROM "+attachTable+" WHERE tid = ? AND aoss_md5 <> '' ORDER BY id ASC", tid)
 	if err != nil {
+		Log.Dbrr(err, "Api_attachments")
 		return nil
 	}
-	return toMaps(ret)
+	return rows
 }
 
 // ---------- 发帖 / 回复（database/sql 事务） ----------

@@ -75,12 +75,15 @@ func threadDetail(c *gin.Context) {
 	attachList := make([]map[string]interface{}, 0, len(attaches))
 	for _, a := range attaches {
 		h, _ := a["aoss_md5"].(string)
+		bucket, _ := a["aoss_bucket"].(string)
 		attachList = append(attachList, map[string]interface{}{
 			"id":          a["id"],
 			"pid":         a["pid"],
 			"name":        a["name"],
-			"url":         AossTempUrl.Get(h),
-			"image_count": a["image_count"],
+			"url":         AossTempUrl.GetWithBucket(h, bucket),
+			"md5":         h,
+			"bucket":      bucket,
+			"image_count": 0,
 		})
 	}
 	// 正文里的 AOSS 直链替换为临时地址

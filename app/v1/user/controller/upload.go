@@ -79,7 +79,8 @@ func image(c *gin.Context) {
 
 	tempURL := AossTempUrl.Get(hash)
 	if tempURL == "" {
-		tempURL = remoteURL
+		RET.Fail(c, 500, nil, "临时地址签发失败，请重试")
+		return
 	}
 	RET.Success(c, 0, map[string]interface{}{
 		"url":    tempURL,

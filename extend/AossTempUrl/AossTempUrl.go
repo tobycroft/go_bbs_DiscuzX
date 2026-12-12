@@ -1,7 +1,14 @@
 package AossTempUrl
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,10 +19,9 @@ import (
 /**
  * AOSS 临时地址签发 + 进程内缓存。
  *
- * GetTempUrl 是每 hash 一次的远程调用（POST /v3/file/token/temp_url），
- * 页面动辄几十张图，必须缓存。签发 TTL 默认 24h，缓存到过期前 10 分钟。
- * 数据库只存 hash（bbs_attachment.aoss_md5 / bbs_member_profile.avatar_hash），
- * 不存会过期的临时地址；后期可把缓存迁 Redis。
+ * 历史采集数据里的图片是永久 attachment 地址（含 bucket 与 md5），
+ * 展示时必须按 md5 + bucket 调 /v3/file/token/temp_url 改签为 file 临时地址。
+ * 临时地址有有效期，不落库；缓存到过期前 10 分钟。
  */
 
 type cacheEntry struct {
@@ -24,13 +30,16 @@ type cacheEntry struct {
 }
 
 var (
-	cache   sync.Map // hash -> cacheEntry
-	client  *AossGoSdk.V3File
-	once    sync.Once
-	clientM sync.Mutex
+	cache      sync.Map // bucket|hash -> cacheEntry
+	httpClient = &http.Client{Timeout: 8 * time.Second}
 )
 
-const defaultTTL = 86400 // 24h
+const (
+	defaultBucket = "stb_forum"
+	aossEndpoint  = "https://upload.tuuz.cc:433"
+	tempURLPath   = "/v3/file/token/temp_url"
+	defaultTTL    = 86400 // 24h
+)
 
 func ttl() int {
 	if app_conf.AossTempUrlTTL != "" {
@@ -52,58 +61,111 @@ func atoi(s string) int {
 	return n
 }
 
-func getClient() *AossGoSdk.V3File {
-	once.Do(func() {
-		if app_conf.AossSecret != "" {
-			client = AossGoSdk.NewV3File(app_conf.AossSecret, "")
-		}
-	})
-	return client
+// Get 用项目默认 bucket 签发临时地址；签发失败返回空串。
+func Get(hash string) string {
+	return GetWithBucket(hash, "")
 }
 
-// Get 单个 hash 的临时地址；未配置凭证或签发失败返回空串。
-func Get(hash string) string {
+// GetWithBucket 按 md5 + bucket 签发 AOSS /file/ 临时地址。
+// bucket 不匹配时服务端会返回“未找到文件，或文件不属于当前 Bucket”。
+func GetWithBucket(hash, bucket string) string {
+	hash = strings.ToLower(strings.TrimSpace(hash))
 	if hash == "" || hash == "0" {
 		return ""
 	}
-	if v, ok := cache.Load(hash); ok {
+	if u := sign(hash, bucket); u != "" {
+		return u
+	}
+	// 历史地址里的 bucket 段未必等于 AOSS 项目的存储 bucket，回退到项目默认 bucket。
+	if strings.TrimSpace(bucket) != "" {
+		return sign(hash, "")
+	}
+	return ""
+}
+
+func sign(hash, bucket string) string {
+	key := bucket + "|" + hash
+	if v, ok := cache.Load(key); ok {
 		e := v.(cacheEntry)
 		if time.Now().Before(e.expire) {
 			return e.url
 		}
-		cache.Delete(hash)
+		cache.Delete(key)
 	}
-	ft := getClient()
-	if ft == nil {
+	if app_conf.AossSecret == "" {
 		return ""
 	}
-	clientM.Lock()
-	data, err := ft.GetTempUrl(hash, ttl())
-	clientM.Unlock()
-	if err != nil || data.Url == "" {
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	fields := map[string]string{"hash": hash, "ttl": strconv.Itoa(ttl())}
+	if strings.TrimSpace(bucket) != "" {
+		fields["bucket"] = bucket
+	}
+	for k, v := range fields {
+		if err := writer.WriteField(k, v); err != nil {
+			return ""
+		}
+	}
+	if err := writer.Close(); err != nil {
 		return ""
 	}
-	cache.Store(hash, cacheEntry{
-		url:    data.Url,
-		expire: time.Now().Add(time.Duration(ttl()-600) * time.Second),
-	})
-	return data.Url
+	req, err := http.NewRequest(http.MethodPost, aossEndpoint+tempURLPath, &body)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	for k, v := range AossGoSdk.V3AuthHeaders(app_conf.AossSecret) {
+		req.Header.Set(k, v)
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return ""
+	}
+	var ret struct {
+		Code int `json:"code"`
+		Data struct {
+			Url     string `json:"url"`
+			FileURL string `json:"file_url"`
+		} `json:"data"`
+		Echo string `json:"echo"`
+	}
+	if json.Unmarshal(respBody, &ret) != nil || ret.Code != 0 {
+		return ""
+	}
+	u := ret.Data.Url
+	if u == "" {
+		u = ret.Data.FileURL
+	}
+	if u == "" {
+		return ""
+	}
+	keep := ttl() - 600
+	if keep < 60 {
+		keep = 60
+	}
+	cache.Store(key, cacheEntry{url: u, expire: time.Now().Add(time.Duration(keep) * time.Second)})
+	return u
 }
 
-// RewriteHtml 把正文 HTML 里的 AOSS 直链（image.tuuz.cc）替换为临时地址。
-// 未命中 hash 或签发失败时保留原直链。
-var aossUrlRe = regexp.MustCompile(`https?://image\.tuuz\.cc(?::\d+)?/attachment/(?:[a-z0-9_]+)/([0-9a-f]{32})\.[a-zA-Z0-9]+`)
+// RewriteHtml 把正文里的永久 attachment 地址（含 bucket/md5）改签为 file 临时地址。
+var aossURLRe = regexp.MustCompile(`https?://image\.tuuz\.cc(?::\d+)?/attachment/([A-Za-z0-9_-]+)/([0-9a-fA-F]{32})\.[A-Za-z0-9]+`)
 
 func RewriteHtml(html string) string {
 	if html == "" {
 		return html
 	}
-	return aossUrlRe.ReplaceAllStringFunc(html, func(match string) string {
-		sub := aossUrlRe.FindStringSubmatch(match)
-		if len(sub) < 2 {
+	return aossURLRe.ReplaceAllStringFunc(html, func(match string) string {
+		sub := aossURLRe.FindStringSubmatch(match)
+		if len(sub) < 3 {
 			return match
 		}
-		if u := Get(sub[1]); u != "" {
+		if u := GetWithBucket(sub[2], sub[1]); u != "" {
 			return u
 		}
 		return match
@@ -115,6 +177,7 @@ func GetMany(hashes []string) map[string]string {
 	out := make(map[string]string, len(hashes))
 	seen := map[string]bool{}
 	for _, h := range hashes {
+		h = strings.ToLower(strings.TrimSpace(h))
 		if h == "" || h == "0" || seen[h] {
 			continue
 		}
