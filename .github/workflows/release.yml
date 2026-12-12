@@ -33,6 +33,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Vet & Test
+        run: |
+          go vet ./...
+          go test ./...
+
       - name: Build binary
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
