@@ -14,6 +14,7 @@ func V1Router(route *gin.RouterGroup) {
 
 	// 论坛（公开读）
 	forumcontroller.ForumController(route.Group("forum"))
+	forumcontroller.SearchController(route.Group("search"))
 
 	// 主题（公开读 + 登录态写）
 	forumcontroller.ThreadController(route.Group("thread"))

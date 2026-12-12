@@ -1,6 +1,8 @@
 package model
 
 import (
+	"strings"
+
 	"github.com/tobycroft/gorose-pro"
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/tuuz"
@@ -64,24 +66,90 @@ func Api_find(fid interface{}) map[string]interface{} {
 	return map[string]interface{}(ret)
 }
 
+// Api_types 版块主题分类（从已有主题聚合，避免额外元数据表）
+func Api_types(fid interface{}) []map[string]interface{} {
+	rows, err := CommonModel.RawQuery("SELECT typeid, type_name, COUNT(*) AS count FROM bbs_thread WHERE fid = ? GROUP BY typeid, type_name ORDER BY count DESC LIMIT 50", fid)
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// statInt RawQueryValue 返回 []byte 数字，转成 int64 避免 JSON 序列化成 base64
+func statInt(v interface{}) int64 {
+	n, _ := ToInt64Export(v)
+	return n
+}
+
 // Api_stats 站点统计（冗余计数求和，不实时 COUNT 大表）
 func Api_stats() map[string]interface{} {
 	ret := map[string]interface{}{}
-	ret["today_posts"] = 0
+	ret["threads"] = int64(0)
+	ret["posts"] = int64(0)
+	ret["members"] = int64(0)
+	ret["today_posts"] = int64(0)
+	ret["yesterday_posts"] = int64(0)
+	ret["new_members"] = int64(0)
+	ret["newest_member"] = ""
+	ret["online"] = map[string]interface{}{"total": 0, "members": 0, "guests": 0, "max_today": 0}
+	ret["hot_topics"] = []map[string]interface{}{}
+	ret["announcements"] = []map[string]interface{}{}
+	ret["online_members"] = []map[string]interface{}{}
+
 	if v, err := CommonModel.RawQueryValue("SELECT COALESCE(SUM(threads),0) FROM bbs_forum"); err == nil {
-		ret["threads"] = v
-	} else {
-		ret["threads"] = 0
+		ret["threads"] = statInt(v)
 	}
 	if v, err := CommonModel.RawQueryValue("SELECT COALESCE(SUM(posts),0) FROM bbs_forum"); err == nil {
-		ret["posts"] = v
-	} else {
-		ret["posts"] = 0
+		ret["posts"] = statInt(v)
+	}
+	if v, err := CommonModel.RawQueryValue("SELECT COALESCE(SUM(today_posts),0) FROM bbs_forum"); err == nil {
+		ret["today_posts"] = statInt(v)
 	}
 	if v, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_member"); err == nil {
-		ret["members"] = v
-	} else {
-		ret["members"] = 0
+		ret["members"] = statInt(v)
+	}
+	if v, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_member WHERE regdate >= CURDATE()"); err == nil {
+		ret["new_members"] = statInt(v)
+	}
+	if rows, err := CommonModel.RawQuery("SELECT username FROM bbs_member ORDER BY uid DESC LIMIT 1"); err == nil && len(rows) > 0 {
+		ret["newest_member"] = rows[0]["username"]
+	}
+	if v, err := CommonModel.RawQueryValue("SELECT COUNT(DISTINCT uid) FROM token WHERE dateline >= DATE_SUB(NOW(), INTERVAL 30 MINUTE)"); err == nil {
+		n := statInt(v)
+		ret["online"] = map[string]interface{}{"total": n, "members": n, "guests": 0, "max_today": n}
+	}
+	if rows, err := CommonModel.RawQuery("SELECT m.uid AS id, m.username AS name, 'member' AS role FROM token t JOIN bbs_member m ON m.uid = t.uid WHERE t.dateline >= DATE_SUB(NOW(), INTERVAL 30 MINUTE) GROUP BY m.uid LIMIT 30"); err == nil {
+		ret["online_members"] = rows
+	}
+	// 热帖：近 7 天按浏览量 + 点赞排序，只读瘦表
+	if rows, err := CommonModel.RawQuery("SELECT tid, title, views, likes, replies, fid FROM bbs_thread WHERE dateline >= DATE_SUB(NOW(), INTERVAL 7 DAY) ORDER BY (views + likes * 10) DESC LIMIT 10"); err == nil {
+		ret["hot_topics"] = rows
+	}
+	// 公告：站务分组内置顶主题，作为首页公告来源
+	if rows, err := CommonModel.RawQuery("SELECT t.tid AS id, t.title, t.lastpost AS time FROM bbs_thread t JOIN bbs_forum f ON f.fid = t.fid WHERE f.group_id = 2 AND t.displayorder > 0 ORDER BY t.displayorder DESC, t.lastpost DESC LIMIT 5"); err == nil {
+		ret["announcements"] = rows
 	}
 	return ret
+}
+
+// Api_search_by_forum 版块内标题搜索（游标分页；全站搜索待独立搜索引擎）
+func Api_search_by_forum(fid interface{}, keyword string, beforeTid int64, limit int) []map[string]interface{} {
+	keyword = strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(strings.TrimSpace(keyword))
+	if keyword == "" {
+		return []map[string]interface{}{}
+	}
+	sql := "SELECT tid, fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, replies, views, displayorder, digest, likes FROM bbs_thread WHERE fid = ? AND title LIKE ?"
+	args := []interface{}{fid, "%" + keyword + "%"}
+	if beforeTid > 0 {
+		sql += " AND tid < ?"
+		args = append(args, beforeTid)
+	}
+	sql += " ORDER BY tid DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := CommonModel.RawQuery(sql, args...)
+	if err != nil {
+		Log.Dbrr(err, sql)
+		return []map[string]interface{}{}
+	}
+	return rows
 }

@@ -15,6 +15,11 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/:fid/threads", threads)
 }
 
+// SearchController 版块内搜索（全站搜索待独立搜索引擎接入）
+func SearchController(route *gin.RouterGroup) {
+	route.GET("/forum/:fid", searchForum)
+}
+
 func tree(c *gin.Context) {
 	RET.Success(c, 0, model.Api_tree(), nil)
 }
@@ -34,11 +39,12 @@ func detail(c *gin.Context) {
 		RET.Fail(c, 404, nil, "版块不存在")
 		return
 	}
+	forum["types"] = model.Api_types(fid)
 	RET.Success(c, 0, forum, nil)
 }
 
 // threads 版块主题列表（游标分页）
-// 参数：before_lastpost / before_tid / typeid / limit
+// 参数：order(lastpost|views|replies|dateline) / before_<order> / before_tid / typeid / digest / limit
 func threads(c *gin.Context) {
 	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
 	if err != nil {
@@ -49,11 +55,54 @@ func threads(c *gin.Context) {
 	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
 		limit = n
 	}
+	order := c.Query("order")
+	switch order {
+	case "views", "replies", "dateline":
+	default:
+		order = "lastpost"
+	}
 	typeid, _ := strconv.ParseInt(c.Query("typeid"), 10, 64)
-	beforeLastpost := c.Query("before_lastpost")
 	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
+	var cursorValue interface{}
+	if order == "lastpost" {
+		if s := c.Query("before_lastpost"); s != "" {
+			cursorValue = s
+		}
+	} else if s := c.Query("before_" + order); s != "" {
+		cursorValue = s
+	}
+	digestOnly := c.Query("digest") == "1"
 
-	list := model.Api_list_by_forum(fid, beforeLastpost, beforeTid, typeid, limit+1)
+	list := model.Api_list_by_forum(fid, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
+	hasMore := false
+	if len(list) > limit {
+		hasMore = true
+		list = list[:limit]
+	}
+	RET.Success(c, 0, map[string]interface{}{
+		"list":     list,
+		"has_more": hasMore,
+	}, nil)
+}
+
+// searchForum 版块内标题搜索
+func searchForum(c *gin.Context) {
+	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "fid 参数错误")
+		return
+	}
+	keyword := c.Query("keyword")
+	if len([]rune(keyword)) < 2 {
+		RET.Fail(c, 400, nil, "关键词至少需要 2 个字符")
+		return
+	}
+	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
+	limit := 20
+	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
+		limit = n
+	}
+	list := model.Api_search_by_forum(fid, keyword, beforeTid, limit+1)
 	hasMore := false
 	if len(list) > limit {
 		hasMore = true

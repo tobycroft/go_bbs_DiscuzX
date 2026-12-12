@@ -1,8 +1,10 @@
 package model
 
 import (
+	"strings"
 	"time"
 
+	"main.go/common/BaseModel/CommonModel"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 	"main.go/tuuz/database"
@@ -16,26 +18,39 @@ const attachTable = "bbs_attachment"
 
 // ---------- 主题列表（游标分页，禁深 OFFSET） ----------
 
-// Api_list_by_forum 版块主题列表：cursor 为上一页最后一条的 (lastpost, tid)
-func Api_list_by_forum(fid interface{}, lastpost string, lastTid int64, typeid int64, limit int) []map[string]interface{} {
-	db := tuuz.Db().Table(threadTable)
-	db.Where(map[string]interface{}{"fid": fid})
+// Api_list_by_forum 版块主题列表：cursor 为上一页最后一条的 (排序字段值, tid)
+func Api_list_by_forum(fid interface{}, cursorField string, cursorValue interface{}, lastTid, typeid int64, digestOnly bool, order string, limit int) []map[string]interface{} {
+	switch order {
+	case "views", "replies", "dateline":
+	default:
+		order = "lastpost"
+	}
+	sql := "SELECT * FROM " + threadTable + " WHERE fid = ?"
+	args := []interface{}{fid}
 	if typeid > 0 {
-		db.Where(map[string]interface{}{"typeid": typeid})
+		sql += " AND typeid = ?"
+		args = append(args, typeid)
 	}
-	if lastpost != "" {
-		db.Where("(lastpost < ? OR (lastpost = ? AND tid < ?))", lastpost, lastpost, lastTid)
+	if digestOnly {
+		sql += " AND digest > 0"
 	}
-	db.OrderBy("displayorder desc")
-	db.OrderBy("lastpost desc")
-	db.OrderBy("tid desc")
-	db.Limit(limit)
-	ret, err := db.Get()
+	if cursorField == order && cursorValue != nil && cursorValue != "" {
+		sql += " AND (" + order + " < ? OR (" + order + " = ? AND tid < ?))"
+		args = append(args, cursorValue, cursorValue, lastTid)
+	}
+	orders := make([]string, 0, 3)
+	if order == "lastpost" {
+		orders = append(orders, "displayorder desc")
+	}
+	orders = append(orders, order+" desc", "tid desc")
+	sql += " ORDER BY " + strings.Join(orders, ", ") + " LIMIT ?"
+	args = append(args, limit)
+	rows, err := CommonModel.RawQuery(sql, args...)
 	if err != nil {
-		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		Log.Dbrr(err, sql)
 		return nil
 	}
-	return toMaps(ret)
+	return rows
 }
 
 // Api_list_by_author 用户主题列表（空间页）
@@ -43,7 +58,7 @@ func Api_list_by_author(uid interface{}, beforeTid int64, limit int) []map[strin
 	db := tuuz.Db().Table(threadTable)
 	db.Where(map[string]interface{}{"author_uid": uid})
 	if beforeTid > 0 {
-		db.Where("tid < ?", beforeTid)
+		db.Where("tid", "<", beforeTid)
 	}
 	db.OrderBy("tid desc")
 	db.Limit(limit)
