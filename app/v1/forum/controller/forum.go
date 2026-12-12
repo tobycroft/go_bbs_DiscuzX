@@ -73,7 +73,11 @@ func threads(c *gin.Context) {
 	}
 	digestOnly := c.Query("digest") == "1"
 
-	list := model.Api_list_by_forum(fid, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
+	fids := []interface{}{fid}
+	if kids, kidErr := model.Api_child_fids(fid); kidErr == nil {
+		fids = append(fids, kids...)
+	}
+	list := model.Api_list_by_forum(fids, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
 	hasMore := false
 	if len(list) > limit {
 		hasMore = true

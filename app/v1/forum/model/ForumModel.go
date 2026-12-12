@@ -36,6 +36,16 @@ func Api_tree() []map[string]interface{} {
 		return nil
 	}
 	forumMaps := toMaps(forums)
+	// 历史数据 is_container 全为 0，按是否拥有子版块动态识别容器版块，并把子版块计数并入父版块。
+	kidsByParent := map[int64][]map[string]interface{}{}
+	for _, f := range forumMaps {
+		if pid := statInt(f["parent_fid"]); pid > 0 {
+			kidsByParent[pid] = append(kidsByParent[pid], f)
+		}
+	}
+	for _, f := range forumMaps {
+		withSubforumCounts(f, kidsByParent[statInt(f["fid"])])
+	}
 	tree := make([]map[string]interface{}, 0, len(groups))
 	for _, g := range groups {
 		gid := g["group_id"]
@@ -54,7 +64,42 @@ func Api_tree() []map[string]interface{} {
 	return tree
 }
 
-// Api_find 单版块
+// withSubforumCounts 把子版块的主题/帖子/今日发帖并入父版块，并补上 subforums 字段。
+func withSubforumCounts(forum map[string]interface{}, kids []map[string]interface{}) map[string]interface{} {
+	if forum == nil || len(kids) == 0 {
+		return forum
+	}
+	forum["is_container"] = 1
+	forum["subforum_count"] = len(kids)
+	forum["subforums"] = kids
+	var threads, posts, today int64
+	for _, kid := range kids {
+		threads += statInt(kid["threads"])
+		posts += statInt(kid["posts"])
+		today += statInt(kid["today_posts"])
+	}
+	forum["threads"] = statInt(forum["threads"]) + threads
+	forum["posts"] = statInt(forum["posts"]) + posts
+	forum["today_posts"] = statInt(forum["today_posts"]) + today
+	return forum
+}
+
+// Api_child_fids 返回某版块的直接子版块 fid 列表
+func Api_child_fids(fid interface{}) ([]interface{}, error) {
+	rows, err := CommonModel.RawQuery("SELECT fid FROM "+forumTable+" WHERE parent_fid = ? ORDER BY fid ASC", fid)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]interface{}, 0, len(rows))
+	for _, r := range rows {
+		if v, ok := ToInt64Export(r["fid"]); ok {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// Api_find 单版块（含子版块与汇总计数）
 func Api_find(fid interface{}) map[string]interface{} {
 	db := tuuz.Db().Table(forumTable)
 	db.Where(map[string]interface{}{"fid": fid})
@@ -63,7 +108,16 @@ func Api_find(fid interface{}) map[string]interface{} {
 		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
 		return nil
 	}
-	return map[string]interface{}(ret)
+	if ret == nil {
+		return nil
+	}
+	forum := map[string]interface{}(ret)
+	kids, kidsErr := CommonModel.RawQuery("SELECT fid, parent_fid, name, description, rules, is_container, threads, posts, today_posts FROM "+forumTable+" WHERE parent_fid = ? ORDER BY fid ASC", fid)
+	if kidsErr != nil {
+		Log.Dbrr(kidsErr, "Api_find subforums")
+		kids = nil
+	}
+	return withSubforumCounts(forum, kids)
 }
 
 // Api_types 版块主题分类（从已有主题聚合，避免额外元数据表）

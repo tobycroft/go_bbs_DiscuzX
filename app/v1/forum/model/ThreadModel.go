@@ -19,14 +19,22 @@ const attachTable = "bbs_attachment"
 // ---------- 主题列表（游标分页，禁深 OFFSET） ----------
 
 // Api_list_by_forum 版块主题列表：cursor 为上一页最后一条的 (排序字段值, tid)
-func Api_list_by_forum(fid interface{}, cursorField string, cursorValue interface{}, lastTid, typeid int64, digestOnly bool, order string, limit int) []map[string]interface{} {
+func Api_list_by_forum(fids []interface{}, cursorField string, cursorValue interface{}, lastTid, typeid int64, digestOnly bool, order string, limit int) []map[string]interface{} {
+	if len(fids) == 0 {
+		return []map[string]interface{}{}
+	}
 	switch order {
 	case "views", "replies", "dateline":
 	default:
 		order = "lastpost"
 	}
-	sql := "SELECT * FROM " + threadTable + " WHERE fid = ?"
-	args := []interface{}{fid}
+	placeholders := make([]string, len(fids))
+	args := make([]interface{}, 0, len(fids)+6)
+	for i, fid := range fids {
+		placeholders[i] = "?"
+		args = append(args, fid)
+	}
+	sql := "SELECT * FROM " + threadTable + " WHERE fid IN (" + strings.Join(placeholders, ",") + ")"
 	if typeid > 0 {
 		sql += " AND typeid = ?"
 		args = append(args, typeid)
