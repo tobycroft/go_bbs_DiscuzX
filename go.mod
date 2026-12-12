@@ -18,6 +18,7 @@ require (
 	github.com/tobycroft/gorose-pro v1.18.3
 	github.com/yangyin5127/go-xss v1.3.2
 	go.mongodb.org/mongo-driver/v2 v2.11.0
+	golang.org/x/crypto v0.61.0
 )
 
 require (
@@ -54,7 +55,6 @@ require (
 	github.com/youmark/pkcs8 v0.0.0-20240726163527-a2c0da244d78 // indirect
 	go.uber.org/atomic v1.12.0 // indirect
 	golang.org/x/arch v0.34.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/image v0.49.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

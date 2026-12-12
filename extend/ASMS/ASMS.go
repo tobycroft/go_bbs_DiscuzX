@@ -2,9 +2,9 @@ package ASMS
 
 import (
 	"errors"
-	"fmt"
-	"github.com/Unknwon/goconfig"
+
 	"github.com/tobycroft/AossGoSdk"
+	ConfEnv "main.go/tuuz/ConfEnv"
 )
 
 /*
@@ -12,6 +12,7 @@ import (
  * 请将本文件与文件夹放入TuuzGo的extend文件夹下
  *
  * 上面的token为API系统的标识符，用于区分项目
+ * 配置读取：.env 的 ASMS_NAME / ASMS_TOKEN（conf.ini 非空值优先，兼容旧部署）
  *
 
  *
@@ -25,25 +26,8 @@ var name string
 var token string
 
 func _ready() {
-	cfg, err := goconfig.LoadConfigFile("conf.ini")
-	if err != nil {
-		goconfig.SaveConfigFile(&goconfig.ConfigFile{}, "conf.ini")
-		_ready()
-	} else {
-		value, err := cfg.GetSection("asms")
-		if err != nil {
-			cfg.SetValue("asms", "name", "")
-			cfg.SetValue("asms", "token", "")
-			goconfig.SaveConfigFile(cfg, "conf.ini")
-			fmt.Println("asms_ready")
-			_ready()
-		} else {
-			if value["name"] != "" && value["token"] != "" {
-				name = value["name"]
-				token = value["token"]
-			}
-		}
-	}
+	name = ConfEnv.Or("", "ASMS_NAME")
+	token = ConfEnv.Or("", "ASMS_TOKEN")
 }
 
 func Sms_send(phone, quhao, text, ip any) error {
