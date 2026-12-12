@@ -1,19 +1,28 @@
 package database
 
 import (
-	"fmt"
-	"github.com/Unknwon/goconfig"
-	_ "github.com/go-sql-driver/mysql"
-	"github.com/tobycroft/gorose-pro"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"log"
+	"net"
+	"os"
+	"time"
+
+	"github.com/Unknwon/goconfig"
+	"github.com/go-sql-driver/mysql"
+	"github.com/tobycroft/gorose-pro"
 	"main.go/config/app_conf"
 	"main.go/config/db_conf"
+	"main.go/tuuz/ConfEnv"
 	"main.go/tuuz/Log"
-	"net/url"
-	"time"
 )
 
+const customTLSName = "tuuz-custom"
+
 var Database *gorose.Engin
+
+const confFile = "conf.ini"
 
 func init() {
 	_ready()
@@ -21,50 +30,72 @@ func init() {
 }
 
 func _ready() {
-	cfg, err := goconfig.LoadConfigFile("conf.ini")
-	if err != nil {
-		goconfig.SaveConfigFile(&goconfig.ConfigFile{}, "conf.ini")
-		_ready()
-	} else {
-		value, err := cfg.GetSection("database")
-		if err != nil {
-			cfg.SetValue("database", "need", "true")
-			cfg.SetValue("database", "retry", "false")
-			cfg.SetValue("database", "dbname", "")
-			cfg.SetValue("database", "dbuser", "")
-			cfg.SetValue("database", "dbpass", "")
-			cfg.SetValue("database", "dbhost", "")
-			cfg.SetValue("database", "dbport", "")
-			goconfig.SaveConfigFile(cfg, "conf.ini")
-			fmt.Println("database_ready")
-			_ready()
-		}
-		need = value["need"]
-		retry = value["retry"]
+	// conf.ini 不存在或缺少 [database] 段时不再自动生成 conf，直接走 environment
+	var value map[string]string
+	if cfg, err := goconfig.LoadConfigFile(confFile); err == nil {
+		value, _ = cfg.GetSection("database")
+	}
 
-		dbname = value["dbname"]
-		dbuser = value["dbuser"]
-		dbpass = value["dbpass"]
-		dbhost = value["dbhost"]
-		dbport = value["dbport"]
+	need = ConfEnv.Or(value["need"], "DB_NEED")
+	retry = ConfEnv.Or(value["retry"], "DB_RETRY")
+	dbname = ConfEnv.Or(value["dbname"], "DB_NAME")
+	dbuser = ConfEnv.Or(value["dbuser"], "DB_USER")
+	dbpass = ConfEnv.Or(value["dbpass"], "DB_PASS")
+	dbhost = ConfEnv.Or(value["dbhost"], "DB_HOST")
+	dbport = ConfEnv.Or(value["dbport"], "DB_PORT")
+	if v := ConfEnv.Or(value["tls"], "DB_TLS"); v != "" {
+		db_conf.DbTLS = v
+	}
+	if v := ConfEnv.Or(value["tls_ca"], "DB_TLS_CA"); v != "" {
+		db_conf.DbTLSCA = v
 	}
 }
 
+// registerCustomTLS 注册带 CA 校验的 TLS 配置。
+// preferred / skip-verify 虽然加密但不验证服务端证书，公网数据库必须用 custom。
+func registerCustomTLS() error {
+	if db_conf.DbTLS != "custom" {
+		return nil
+	}
+	if db_conf.DbTLSCA == "" {
+		return errors.New("tls=custom 时必须配置 [database] tls_ca")
+	}
+	pem, err := os.ReadFile(db_conf.DbTLSCA)
+	if err != nil {
+		return err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return errors.New("tls_ca 中没有有效的 PEM 证书")
+	}
+	return mysql.RegisterTLSConfig(customTLSName, &tls.Config{
+		RootCAs:    pool,
+		MinVersion: tls.VersionTLS12,
+	})
+}
+
+// _conn 建连。旧实现在失败时递归调用自己，且 time.Sleep(1) 少了 time.Second
+// 实际只睡 1 纳秒，数据库不可用时会变成 CPU 100% 的疯狂重试直到栈溢出。
 func _conn() {
-	if need != "false" {
-		var err error
-		Database, err = gorose.Open(DbConfig())
-		if err != nil {
-			if retry == "true" {
-				Log.Dbrr(err, "database not connect")
-				time.Sleep(1)
-				_conn()
-			} else {
-				log.Panic(err)
-			}
-		}
+	if need == "false" {
+		return
+	}
+	if err := registerCustomTLS(); err != nil {
+		log.Panicf("数据库 TLS 配置错误: %v", err)
 	}
 
+	for {
+		var err error
+		Database, err = gorose.Open(DbConfig())
+		if err == nil {
+			return
+		}
+		if retry != "true" {
+			log.Panic(err)
+		}
+		Log.Dbrr(err, "database not connect")
+		time.Sleep(5 * time.Second)
+	}
 }
 
 func DbConfig() *gorose.Config {
@@ -78,16 +109,32 @@ func DbConfig() *gorose.Config {
 }
 
 func dsn_local() string {
-	if need == "true" || need == "" {
-		if dbhost == "" || dbport == "" {
-			return db_conf.Dsn()
-		}
+	if dbhost == "" || dbport == "" || dbname == "" {
+		log.Panic("conf.ini 的 [database] 段缺少 dbhost / dbport / dbname")
 	}
-	conntype := "tcp"
-	charset := "utf8mb4"
-	//使用时区时间并处理成(time.Time)，如非必要，建议不要关闭
-	parseTime := "true"
-	return dbuser + ":" + dbpass + "@" + conntype + "(" + dbhost + ":" + dbport + ")/" + dbname + "?charset=" + charset + "&parseTime=" + parseTime + "&loc=" + url.QueryEscape(app_conf.TimeZoneLocation)
+
+	// 用驱动的 Config.FormatDSN 生成连接串。手拼后对 user/pass 做 QueryEscape 是错的：
+	// go-sql-driver 只解码 dbname 和参数，不会解码用户名密码，会把 %40 当成字面量。
+	cfg := mysql.NewConfig()
+	cfg.User = dbuser
+	cfg.Passwd = dbpass
+	cfg.Net = "tcp"
+	cfg.Addr = net.JoinHostPort(dbhost, dbport)
+	cfg.DBName = dbname
+	cfg.ParseTime = true
+	// ThinkPHP 兼容：DB_CHARSET，默认 utf8mb4
+	charset := os.Getenv("DB_CHARSET")
+	if charset == "" {
+		charset = "utf8mb4"
+	}
+	cfg.Params = map[string]string{"charset": charset}
+	cfg.TLSConfig = db_conf.DbTLS
+	if loc, err := time.LoadLocation(app_conf.TimeZoneLocation); err == nil {
+		cfg.Loc = loc
+	} else {
+		cfg.Loc = app_conf.TimeZone
+	}
+	return cfg.FormatDSN()
 }
 
 var need string
