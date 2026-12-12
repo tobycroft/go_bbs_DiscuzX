@@ -8,6 +8,7 @@ import (
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseController"
+	"main.go/extend/AossTempUrl"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
@@ -67,7 +68,7 @@ func create(c *gin.Context) {
 		RET.Fail(c, 400, nil, "标题不能为空且不超过 90 字")
 		return
 	}
-	htmlStr := InputToStr(contentHTML)
+	htmlStr := AossTempUrl.Canonicalize(InputToStr(contentHTML))
 	if len(htmlStr) > 300000 {
 		RET.Fail(c, 400, nil, "正文过长")
 		return
@@ -98,7 +99,7 @@ func reply(c *gin.Context) {
 	if !ok {
 		return
 	}
-	htmlStr := InputToStr(contentHTML)
+	htmlStr := AossTempUrl.Canonicalize(InputToStr(contentHTML))
 	if len(stripTags(htmlStr)) < 1 && !strings.Contains(htmlStr, "<img") {
 		RET.Fail(c, 400, nil, "回复内容不能为空")
 		return

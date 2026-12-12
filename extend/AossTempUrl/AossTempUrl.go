@@ -153,10 +153,21 @@ func sign(hash, bucket string) string {
 	return u
 }
 
-// RewriteHtml 把正文里的永久 attachment 地址（含 bucket/md5）改签为 file 临时地址。
-var aossURLRe = regexp.MustCompile(`https?://image\.tuuz\.cc(?::\d+)?/attachment/([A-Za-z0-9_-]+)/([0-9a-fA-F]{32})\.[A-Za-z0-9]+`)
+// 富文本正文里只保存 aoss://<bucket>/<md5> 引用，不保存写死的永久地址或带签名的临时地址。
+// 展示时再按 bucket+md5 现签 file 临时地址。
+var (
+	aossURLRe = regexp.MustCompile(`https?://image\.tuuz\.cc(?::\d+)?/attachment/([A-Za-z0-9_-]+)/([0-9a-fA-F]{32})\.[A-Za-z0-9]+`)
+	aossRefRe = regexp.MustCompile(`aoss://([A-Za-z0-9_-]+)/([0-9a-fA-F]{32})`)
+)
 
-func RewriteHtml(html string) string {
+// CanonicalRef 生成落库用的规范引用。
+func CanonicalRef(bucket, hash string) string {
+	return "aoss://" + strings.ToLower(strings.TrimSpace(bucket)) + "/" + strings.ToLower(strings.TrimSpace(hash))
+}
+
+// Canonicalize 把富文本里的永久 attachment 地址改写成规范引用；已是引用的保持不变，可重复执行。
+// 编辑器回传的带签名临时地址不含 md5，由前端改传永久地址后再落库；此处只处理可识别的永久地址。
+func Canonicalize(html string) string {
 	if html == "" {
 		return html
 	}
@@ -165,11 +176,27 @@ func RewriteHtml(html string) string {
 		if len(sub) < 3 {
 			return match
 		}
+		return CanonicalRef(sub[1], sub[2])
+	})
+}
+
+// RewriteHtml 把正文里的规范引用（以及尚未清洗的历史永久地址）改签为 file 临时地址。
+func RewriteHtml(html string) string {
+	if html == "" {
+		return html
+	}
+	sign := func(match string, re *regexp.Regexp) string {
+		sub := re.FindStringSubmatch(match)
+		if len(sub) < 3 {
+			return match
+		}
 		if u := GetWithBucket(sub[2], sub[1]); u != "" {
 			return u
 		}
 		return match
-	})
+	}
+	out := aossRefRe.ReplaceAllStringFunc(html, func(match string) string { return sign(match, aossRefRe) })
+	return aossURLRe.ReplaceAllStringFunc(out, func(match string) string { return sign(match, aossURLRe) })
 }
 
 // GetMany 批量获取（自动去重 + 命中缓存免远程调用），返回 hash -> url。
