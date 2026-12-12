@@ -1,6 +1,6 @@
 module main.go
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/Unknwon/goconfig v1.0.0
@@ -14,7 +14,7 @@ require (
 	github.com/shopspring/decimal v1.6.0
 	github.com/tobycroft/AossGoSdk v1.29.0
 	github.com/tobycroft/Calc v1.3.5
-	github.com/tobycroft/TuuzNet v1.13.5
+	github.com/tobycroft/TuuzNet v1.13.8
 	github.com/tobycroft/gorose-pro v1.18.1
 	github.com/yangyin5127/go-xss v1.3.2
 	go.mongodb.org/mongo-driver/v2 v2.10.1
@@ -34,7 +34,7 @@ require (
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
-	github.com/gorilla/websocket v1.5.3 // indirect
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
