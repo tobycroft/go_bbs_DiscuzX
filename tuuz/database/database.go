@@ -12,6 +12,7 @@ import (
 	"github.com/Unknwon/goconfig"
 	"github.com/go-sql-driver/mysql"
 	"github.com/tobycroft/gorose-pro"
+	"main.go/common/BaseModel/PerfModel"
 	"main.go/config/app_conf"
 	"main.go/config/db_conf"
 	"main.go/tuuz/ConfEnv"
@@ -80,6 +81,9 @@ func _conn() {
 	if need == "false" {
 		return
 	}
+	// PerfModel 包 init 已注册带 SQL 耗时统计的 MySQL driver；
+	// 这里引用其 driver 名以确保注册先于建连完成。
+	_ = PerfModel.DriverName()
 	if err := registerCustomTLS(); err != nil {
 		log.Panicf("数据库 TLS 配置错误: %v", err)
 	}
@@ -100,7 +104,7 @@ func _conn() {
 
 func DbConfig() *gorose.Config {
 	var conf gorose.Config
-	conf.Driver = "mysql"
+	conf.Driver = PerfModel.DriverName()
 	conf.SetMaxIdleConns = 20
 	conf.SetMaxOpenConns = 300
 	conf.Prefix = ""
