@@ -11,10 +11,11 @@ import (
 	"main.go/common/BaseModel/SystemParamModel"
 )
 
-// 版块访问/发帖等级门槛存在 system_param，避免改动历史 bbs_forum 表结构。
+// 版块看帖/发帖/回帖等级门槛存在 system_param，避免改动历史 bbs_forum 表结构。
 const (
 	viewLevelKey  = "forum_view_level_%d"
 	postLevelKey  = "forum_post_level_%d"
+	replyLevelKey = "forum_reply_level_%d"
 	auditLevelKey = "forum_audit_new_threads_%d"
 	MaxForumLevel = 100
 	MaxUserLevel  = 6
@@ -56,14 +57,14 @@ func levelOf(kv map[string]string, key string) int {
 	return n
 }
 
-// ForumLevels 返回版块所需的访问等级与发帖等级（默认 1 级）。
-func ForumLevels(fid int64) (view, post int) {
+// ForumLevels 返回版块所需的看帖、发帖与回帖等级（默认 1 级）。
+func ForumLevels(fid int64) (view, post, reply int) {
 	kv := levelKV()
-	return levelOf(kv, fmt.Sprintf(viewLevelKey, fid)), levelOf(kv, fmt.Sprintf(postLevelKey, fid))
+	return levelOf(kv, fmt.Sprintf(viewLevelKey, fid)), levelOf(kv, fmt.Sprintf(postLevelKey, fid)), levelOf(kv, fmt.Sprintf(replyLevelKey, fid))
 }
 
 // SetForumLevels 写入版块等级门槛。
-func SetForumLevels(fid int64, view, post int64) error {
+func SetForumLevels(fid int64, view, post, reply int64) error {
 	normalize := func(v int64) int64 {
 		if v < 1 {
 			return 1
@@ -77,6 +78,9 @@ func SetForumLevels(fid int64, view, post int64) error {
 		return err
 	}
 	if err := SystemParamModel.Api_set_val(fmt.Sprintf(postLevelKey, fid), strconv.FormatInt(normalize(post), 10)); err != nil {
+		return err
+	}
+	if err := SystemParamModel.Api_set_val(fmt.Sprintf(replyLevelKey, fid), strconv.FormatInt(normalize(reply), 10)); err != nil {
 		return err
 	}
 	levelCache.Lock()
@@ -94,10 +98,10 @@ func ForumLevelList() []map[string]interface{} {
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		fid, _ := ToInt64Export(row["fid"])
-		view, post := ForumLevels(fid)
+		view, post, reply := ForumLevels(fid)
 		out = append(out, map[string]interface{}{
 			"fid": fid, "name": row["name"],
-			"view_level": view, "post_level": post,
+			"view_level": view, "post_level": post, "reply_level": reply,
 		})
 	}
 	return out
@@ -167,7 +171,7 @@ func ForumAuditList() []map[string]interface{} {
 
 // ForumAccessLevel 检查版块访问门槛，返回要求等级与是否允许。
 func ForumAccessLevel(uid, fid int64) (int, bool) {
-	required, _ := ForumLevels(fid)
+	required, _, _ := ForumLevels(fid)
 	if required <= 1 {
 		return required, true
 	}
@@ -177,9 +181,21 @@ func ForumAccessLevel(uid, fid int64) (int, bool) {
 	return required, uid > 0 && UserLevel(uid) >= int64(required)
 }
 
-// ForumPostLevel 检查发帖/回帖门槛；发帖必须登录。
+// ForumPostLevel 检查发帖门槛；发帖必须登录。
 func ForumPostLevel(uid, fid int64) (int, bool) {
-	_, required := ForumLevels(fid)
+	_, required, _ := ForumLevels(fid)
+	if uid <= 0 {
+		return required, false
+	}
+	if required <= 1 || IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid) {
+		return required, true
+	}
+	return required, UserLevel(uid) >= int64(required)
+}
+
+// ForumReplyLevel 检查回帖门槛；回帖必须登录。
+func ForumReplyLevel(uid, fid int64) (int, bool) {
+	_, _, required := ForumLevels(fid)
 	if uid <= 0 {
 		return required, false
 	}

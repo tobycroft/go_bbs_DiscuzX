@@ -40,9 +40,9 @@ func threadPermission(c *gin.Context) {
 		return
 	}
 	fid, _ := forummodel.ToInt64Export(thread["fid"])
-	view, post := forummodel.ForumLevels(fid)
+	view, post, reply := forummodel.ForumLevels(fid)
 	_, canAccess := forummodel.ForumAccessLevel(uid, fid)
-	_, canPost := forummodel.ForumPostLevel(uid, fid)
+	_, canPost := forummodel.ForumReplyLevel(uid, fid)
 	readLevel, _ := forummodel.ToInt64Export(thread["read_level"])
 	RET.Success(c, 0, map[string]interface{}{
 		"can_edit":     forummodel.CanEditThread(uid, tid),
@@ -53,6 +53,7 @@ func threadPermission(c *gin.Context) {
 		"can_read":     forummodel.CanReadThread(uid, thread),
 		"view_level":   view,
 		"post_level":   post,
+		"reply_level":  reply,
 		"read_level":   readLevel,
 		"user_level":   forummodel.UserLevel(uid),
 		"audit_status": thread["audit_status"],
@@ -86,12 +87,12 @@ func threadDetail(c *gin.Context) {
 		RET.Fail(c, 400, nil, "主题版块参数错误")
 		return
 	}
-	view, post := forummodel.ForumLevels(fid)
+	view, post, reply := forummodel.ForumLevels(fid)
 	required, allowed := forummodel.ForumAccessLevel(uid, fid)
-	_, canPost := forummodel.ForumPostLevel(uid, fid)
+	_, canPost := forummodel.ForumReplyLevel(uid, fid)
 	if !allowed {
 		RET.Fail(c, 403, map[string]interface{}{
-			"tid": tid, "fid": fid, "view_level": view, "post_level": post,
+			"tid": tid, "fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
 			"user_level": forummodel.UserLevel(uid), "can_access": false,
 		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
 		return
@@ -265,6 +266,7 @@ func threadDetail(c *gin.Context) {
 		"pageCount":   (int(total) + limit - 1) / limit,
 		"view_level":  view,
 		"post_level":  post,
+		"reply_level": reply,
 		"user_level":  forummodel.UserLevel(uid),
 		"can_post":    canPost,
 	}, nil)

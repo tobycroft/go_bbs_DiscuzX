@@ -147,8 +147,8 @@ func reply(c *gin.Context) {
 		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
 		return
 	}
-	if required, allowed := forummodel.ForumPostLevel(uid, fid); !allowed {
-		RET.Fail(c, 403, map[string]interface{}{"post_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能回帖", required))
+	if required, allowed := forummodel.ForumReplyLevel(uid, fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"reply_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能回帖", required))
 		return
 	}
 	quotePid, _ := strconv.ParseInt(c.PostForm("quote_pid"), 10, 64)

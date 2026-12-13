@@ -230,12 +230,12 @@ func updateForumStatus(c *gin.Context) {
 	RET.Success(c, 0, map[string]interface{}{"closed": closed}, "论坛状态已更新")
 }
 
-// forumLevels 后台读取全部版块的访问/发帖等级门槛。
+// forumLevels 后台读取全部版块的看帖/发帖/回帖等级门槛。
 func forumLevels(c *gin.Context) {
 	RET.Success(c, 0, map[string]interface{}{"list": forummodel.ForumLevelList()}, nil)
 }
 
-// updateForumLevels 管理员设置指定版块的访问/发帖等级门槛。
+// updateForumLevels 管理员设置指定版块的看帖/发帖/回帖等级门槛。
 func updateForumLevels(c *gin.Context) {
 	var body map[string]interface{}
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -244,16 +244,17 @@ func updateForumLevels(c *gin.Context) {
 	fid := adminInt(c, body, "fid")
 	view := adminInt(c, body, "view_level")
 	post := adminInt(c, body, "post_level")
-	if fid <= 0 || view < 1 || view > forummodel.MaxForumLevel || post < 1 || post > forummodel.MaxForumLevel {
+	reply := adminInt(c, body, "reply_level")
+	if fid <= 0 || view < 1 || view > forummodel.MaxForumLevel || post < 1 || post > forummodel.MaxForumLevel || reply < 1 || reply > forummodel.MaxForumLevel {
 		RET.Fail(c, 400, nil, "fid 或等级参数错误")
 		return
 	}
-	if err := forummodel.SetForumLevels(fid, view, post); err != nil {
+	if err := forummodel.SetForumLevels(fid, view, post, reply); err != nil {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{
-		"fid": fid, "view_level": view, "post_level": post,
+		"fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
 	}, "版块等级门槛已保存")
 }
 

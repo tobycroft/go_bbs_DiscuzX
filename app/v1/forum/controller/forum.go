@@ -83,11 +83,12 @@ func decorateForumLevel(forum map[string]interface{}, uid int64) {
 	if !ok || fid <= 0 {
 		return
 	}
-	view, post := model.ForumLevels(fid)
+	view, post, reply := model.ForumLevels(fid)
 	_, canAccess := model.ForumAccessLevel(uid, fid)
 	_, canPost := model.ForumPostLevel(uid, fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
+	forum["reply_level"] = reply
 	forum["can_access"] = canAccess
 	forum["can_post"] = canPost
 	if subs, ok := forum["subforums"].([]map[string]interface{}); ok {
@@ -145,11 +146,12 @@ func detail(c *gin.Context) {
 		return
 	}
 	uid := BaseController.AuthUID(c)
-	view, post := model.ForumLevels(fid)
+	view, post, reply := model.ForumLevels(fid)
 	required, allowed := model.ForumAccessLevel(uid, fid)
 	_, canPost := model.ForumPostLevel(uid, fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
+	forum["reply_level"] = reply
 	forum["user_level"] = model.UserLevel(uid)
 	forum["can_access"] = allowed
 	forum["can_post"] = canPost
