@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	adminmodel "main.go/app/v1/admin/model"
+	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseController"
 	"main.go/tuuz/RET"
 )
@@ -26,6 +27,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/site-settings", updateSiteSettings)
 		authed.GET("/forum-status", forumStatus)
 		authed.PUT("/forum-status", updateForumStatus)
+		authed.GET("/forum-levels", forumLevels)
+		authed.PUT("/forum-levels", updateForumLevels)
 	}
 }
 
@@ -189,6 +192,46 @@ func updateForumStatus(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"closed": closed}, "论坛状态已更新")
+}
+
+// forumLevels 后台读取全部版块的访问/发帖等级门槛。
+func forumLevels(c *gin.Context) {
+	RET.Success(c, 0, map[string]interface{}{"list": forummodel.ForumLevelList()}, nil)
+}
+
+// updateForumLevels 管理员设置指定版块的访问/发帖等级门槛。
+func updateForumLevels(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	fid := adminInt(c, body, "fid")
+	view := adminInt(c, body, "view_level")
+	post := adminInt(c, body, "post_level")
+	if fid <= 0 || view < 1 || view > forummodel.MaxForumLevel || post < 1 || post > forummodel.MaxForumLevel {
+		RET.Fail(c, 400, nil, "fid 或等级参数错误")
+		return
+	}
+	if err := forummodel.SetForumLevels(fid, view, post); err != nil {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{
+		"fid": fid, "view_level": view, "post_level": post,
+	}, "版块等级门槛已保存")
+}
+
+func adminInt(c *gin.Context, body map[string]interface{}, key string) int64 {
+	if v, ok := body[key]; ok && v != nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(v)), 10, 64); err == nil {
+			return n
+		}
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(adminParam(c, key)), 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func adminParam(c *gin.Context, key string) string {

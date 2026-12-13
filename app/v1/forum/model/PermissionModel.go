@@ -86,6 +86,66 @@ func CanEditThread(uid, tid int64) bool {
 	return IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)
 }
 
+// ModeratorForumIDs 版主可管理的版块：角色表 + 历史 moderators 文本字段。
+func ModeratorForumIDs(uid int64) []int64 {
+	out := []int64{}
+	if uid <= 0 {
+		return out
+	}
+	seen := map[int64]bool{}
+	rows, err := CommonModel.RawQuery("SELECT fid FROM "+roleTable+" WHERE uid = ? AND role = 'moderator'", uid)
+	if err == nil {
+		for _, row := range rows {
+			if fid, ok := toInt64(row["fid"]); ok && fid > 0 && !seen[fid] {
+				seen[fid] = true
+				out = append(out, fid)
+			}
+		}
+	}
+	forums, err := CommonModel.RawQuery("SELECT fid, moderators FROM bbs_forum")
+	if err == nil {
+		for _, forum := range forums {
+			fid, ok := toInt64(forum["fid"])
+			if !ok || fid <= 0 || seen[fid] {
+				continue
+			}
+			text, _ := forum["moderators"].(string)
+			for _, part := range strings.FieldsFunc(text, func(r rune) bool {
+				return r == ',' || r == '，' || r == ';' || r == '；' || r == '、' || r == ' ' || r == '\n'
+			}) {
+				id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+				if err == nil && id == uid {
+					seen[fid] = true
+					out = append(out, fid)
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+// CanManageReports 是否具备举报处理入口：管理员、超级版主或至少一个版块的版主。
+func CanManageReports(uid int64) bool {
+	return uid > 0 && (IsAdminOrSuperModerator(uid) || len(ModeratorForumIDs(uid)) > 0)
+}
+
+// CanModerateReport 判断用户是否有权处理指定版块的举报。
+func CanModerateReport(uid, fid int64) bool {
+	if uid <= 0 {
+		return false
+	}
+	if IsAdminOrSuperModerator(uid) {
+		return true
+	}
+	for _, id := range ModeratorForumIDs(uid) {
+		if id == fid {
+			return true
+		}
+	}
+	return false
+}
+
 // CanModerateForum 管理版面内容权限。
 func CanModerateForum(uid, fid int64) bool {
 	return IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)

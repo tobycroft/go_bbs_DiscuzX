@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	forummodel "main.go/app/v1/forum/model"
 	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/CommonModel"
@@ -17,6 +18,7 @@ func InteractController(route *gin.RouterGroup) {
 
 	route.POST("/like", like)
 	route.DELETE("/like", unlike)
+	route.POST("/report", report)
 	route.GET("/like/status", likeStatus)
 	route.POST("/favorite", favorite)
 	route.DELETE("/favorite", unfavorite)
@@ -70,6 +72,44 @@ func unlike(c *gin.Context) {
 		bumpLikeCount(likeType, itemID, -1)
 	}
 	RET.Success(c, 0, map[string]interface{}{"liked": false}, nil)
+}
+
+// report 举报主题或楼层：同一用户对同一目标只保留一条待处理举报。
+func report(c *gin.Context) {
+	uid := headerUID(c)
+	tid, tidErr := strconv.ParseInt(strings.TrimSpace(c.PostForm("tid")), 10, 64)
+	pid, _ := strconv.ParseInt(strings.TrimSpace(c.PostForm("pid")), 10, 64)
+	reason := strings.TrimSpace(c.PostForm("reason"))
+	if tidErr != nil {
+		tid = 0
+	}
+	if tid <= 0 || reason == "" {
+		RET.Fail(c, 400, nil, "tid 与举报原因不能为空")
+		return
+	}
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+	fid, ok := forummodel.ToInt64Export(thread["fid"])
+	if !ok || fid <= 0 {
+		RET.Fail(c, 400, nil, "主题版块参数错误")
+		return
+	}
+	if required, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"view_level": required}, "无权访问该版块")
+		return
+	}
+	if forummodel.HasPendingReport(uid, tid, pid) {
+		RET.Success(c, 0, nil, "已提交过举报，请等待处理")
+		return
+	}
+	if !forummodel.CreateReport(uid, tid, pid, fid, reason) {
+		RET.Fail(c, 500, nil, "举报提交失败")
+		return
+	}
+	RET.Success(c, 0, nil, "举报已提交")
 }
 
 // likeStatus 查询当前用户是否已赞及目标点赞数。

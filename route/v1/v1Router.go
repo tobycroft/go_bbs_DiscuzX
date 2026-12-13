@@ -31,6 +31,9 @@ func V1Router(route *gin.RouterGroup) {
 	// 聊天（登录态）
 	chatcontroller.ChatController(route.Group("chat"))
 
+	// 内容治理（管理员 / 超级版主 / 对应版主；独立于管理员角色分配接口）
+	forumcontroller.ModerationController(route.Group("moderation"))
+
 	// 管理后台（登录态 + 管理员）
 	admincontroller.AdminController(route.Group("admin"))
 

@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,10 @@ func create(c *gin.Context) {
 		RET.Fail(c, 400, nil, "fid 参数错误")
 		return
 	}
+	if required, allowed := forummodel.ForumPostLevel(uid, f); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"post_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能发帖", required))
+		return
+	}
 	titleStr := strings.TrimSpace(InputToStr(title))
 	if titleStr == "" || len(titleStr) > 90 {
 		RET.Fail(c, 400, nil, "标题不能为空且不超过 90 字")
@@ -107,8 +112,22 @@ func reply(c *gin.Context) {
 		RET.Fail(c, 400, nil, "回复内容不能为空")
 		return
 	}
-	if thread := forummodel.Api_find_thread(tid); thread == nil {
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
 		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+	fid, ok := forummodel.ToInt64Export(thread["fid"])
+	if !ok || fid <= 0 {
+		RET.Fail(c, 400, nil, "主题版块参数错误")
+		return
+	}
+	if required, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		return
+	}
+	if required, allowed := forummodel.ForumPostLevel(uid, fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"post_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能回帖", required))
 		return
 	}
 	quotePid, _ := strconv.ParseInt(c.PostForm("quote_pid"), 10, 64)

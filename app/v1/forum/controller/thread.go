@@ -1,13 +1,14 @@
 package controller
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	usermodel "main.go/app/v1/user/model"
-	"main.go/common/BaseModel/TokenModel"
+	"main.go/common/BaseController"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz"
 	"main.go/tuuz/RET"
@@ -19,17 +20,9 @@ func ThreadController(route *gin.RouterGroup) {
 	route.GET("/:tid", threadDetail)
 }
 
-// requestUID 仅当请求头中的 uid/token 通过校验时返回 UID，否则返回 0（视为匿名）。
+// requestUID 复用统一鉴权：公开接口只在 uid/token 校验通过时识别登录用户。
 func requestUID(c *gin.Context) int64 {
-	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
-	if err != nil || uid <= 0 {
-		return 0
-	}
-	token := c.GetHeader("token")
-	if token == "" || len(TokenModel.Api_find(uid, token)) == 0 {
-		return 0
-	}
-	return uid
+	return BaseController.AuthUID(c)
 }
 
 // threadPermission 查询当前用户对主题的操作权限（未登录返回全部 false）。
@@ -40,10 +33,24 @@ func threadPermission(c *gin.Context) {
 		return
 	}
 	uid := requestUID(c)
-	canEdit := forummodel.CanEditThread(uid, tid)
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+	fid, _ := forummodel.ToInt64Export(thread["fid"])
+	view, post := forummodel.ForumLevels(fid)
+	_, canAccess := forummodel.ForumAccessLevel(uid, fid)
+	_, canPost := forummodel.ForumPostLevel(uid, fid)
 	RET.Success(c, 0, map[string]interface{}{
-		"can_edit":     canEdit,
-		"can_moderate": canEdit && forummodel.IsAdminOrSuperModerator(uid),
+		"can_edit":     forummodel.CanEditThread(uid, tid),
+		"can_moderate": forummodel.IsAdminOrSuperModerator(uid) && forummodel.CanEditThread(uid, tid),
+		"can_report":   uid > 0,
+		"can_access":   canAccess,
+		"can_post":     canPost,
+		"view_level":   view,
+		"post_level":   post,
+		"user_level":   forummodel.UserLevel(uid),
 	}, nil)
 }
 
@@ -68,10 +75,26 @@ func threadDetail(c *gin.Context) {
 		RET.Fail(c, 404, nil, "主题不存在")
 		return
 	}
+	uid := requestUID(c)
+	fid, ok := forummodel.ToInt64Export(thread["fid"])
+	if !ok || fid <= 0 {
+		RET.Fail(c, 400, nil, "主题版块参数错误")
+		return
+	}
+	view, post := forummodel.ForumLevels(fid)
+	required, allowed := forummodel.ForumAccessLevel(uid, fid)
+	_, canPost := forummodel.ForumPostLevel(uid, fid)
+	if !allowed {
+		RET.Fail(c, 403, map[string]interface{}{
+			"tid": tid, "fid": fid, "view_level": view, "post_level": post,
+			"user_level": forummodel.UserLevel(uid), "can_access": false,
+		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		return
+	}
 
 	go forummodel.Api_incr_views(tid)
-	if viewUID := requestUID(c); viewUID > 0 {
-		go usermodel.RecordHistory(viewUID, tid)
+	if uid > 0 {
+		go usermodel.RecordHistory(uid, tid)
 	}
 
 	total := forummodel.Api_post_count(tid)
@@ -206,5 +229,9 @@ func threadDetail(c *gin.Context) {
 		"total":       total,
 		"page":        page,
 		"pageCount":   (int(total) + limit - 1) / limit,
+		"view_level":  view,
+		"post_level":  post,
+		"user_level":  forummodel.UserLevel(uid),
+		"can_post":    canPost,
 	}, nil)
 }

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -26,7 +28,20 @@ func JSONBodyToForm() gin.HandlerFunc {
 						if v == nil {
 							continue
 						}
-						form.Set(k, fmt.Sprintf("%v", v))
+						// fmt 对大整数会输出科学计数法（如 2.0000005e+07），
+						// 下游 strconv.ParseInt 会失败，这里按原始数字文本写入表单。
+						switch n := v.(type) {
+						case json.Number:
+							form.Set(k, n.String())
+						case float64:
+							if n == math.Trunc(n) {
+								form.Set(k, strconv.FormatInt(int64(n), 10))
+							} else {
+								form.Set(k, strconv.FormatFloat(n, 'f', -1, 64))
+							}
+						default:
+							form.Set(k, fmt.Sprintf("%v", v))
+						}
 					}
 					c.Request.PostForm = form
 				}

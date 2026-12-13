@@ -1,7 +1,11 @@
 package BaseController
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
+	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
 	"main.go/tuuz/RET"
 )
@@ -20,6 +24,31 @@ func header_handler(c *gin.Context) {
 	c.Header("S-V-L", app_conf.Version_lowest)
 	c.Header("S-V-C", app_conf.Version_current)
 	c.Header("S-V-ED", app_conf.Version_end_date)
+}
+
+// AuthUID 仅在请求头 uid/token 通过校验时返回 UID，公开接口据此识别登录用户。
+func AuthUID(c *gin.Context) int64 {
+	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	if err != nil || uid <= 0 {
+		return 0
+	}
+	token := c.GetHeader("token")
+	if token == "" || len(TokenModel.Api_find(uid, token)) == 0 {
+		return 0
+	}
+	return uid
+}
+
+// CurrentUID 供已通过 LoginedController 的接口读取 UID，兼容 header/post 两种鉴权模式。
+func CurrentUID(c *gin.Context) int64 {
+	if uid := AuthUID(c); uid > 0 {
+		return uid
+	}
+	uid, err := strconv.ParseInt(strings.TrimSpace(c.PostForm("uid")), 10, 64)
+	if err != nil || uid <= 0 {
+		return 0
+	}
+	return uid
 }
 
 func header_auth(c *gin.Context) (ok bool, uid string, token string, debug string) {

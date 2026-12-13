@@ -1,10 +1,12 @@
 package controller
 
 import (
+	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"main.go/app/v1/forum/model"
+	"main.go/common/BaseController"
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/tuuz/RET"
@@ -39,6 +41,12 @@ func searchAll(c *gin.Context) {
 		return
 	}
 	fid, _ := strconv.ParseInt(c.Query("fid"), 10, 64)
+	if fid > 0 {
+		if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
+			RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+			return
+		}
+	}
 	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
 	limit := 20
 	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
@@ -53,7 +61,39 @@ func searchAll(c *gin.Context) {
 }
 
 func tree(c *gin.Context) {
-	RET.Success(c, 0, model.Api_tree(), nil)
+	list := model.Api_tree()
+	uid := BaseController.AuthUID(c)
+	for _, group := range list {
+		if forums, ok := group["forums"].([]map[string]interface{}); ok {
+			for _, forum := range forums {
+				decorateForumLevel(forum, uid)
+			}
+		}
+	}
+	RET.Success(c, 0, list, nil)
+}
+
+// decorateForumLevel 给版块树补充等级门槛与访问/发帖权限，供前端展示锁定状态；真正鉴权在详情/列表接口。
+func decorateForumLevel(forum map[string]interface{}, uid int64) {
+	if forum == nil {
+		return
+	}
+	fid, ok := model.ToInt64Export(forum["fid"])
+	if !ok || fid <= 0 {
+		return
+	}
+	view, post := model.ForumLevels(fid)
+	_, canAccess := model.ForumAccessLevel(uid, fid)
+	_, canPost := model.ForumPostLevel(uid, fid)
+	forum["view_level"] = view
+	forum["post_level"] = post
+	forum["can_access"] = canAccess
+	forum["can_post"] = canPost
+	if subs, ok := forum["subforums"].([]map[string]interface{}); ok {
+		for _, sub := range subs {
+			decorateForumLevel(sub, uid)
+		}
+	}
 }
 
 func stats(c *gin.Context) {
@@ -103,6 +143,19 @@ func detail(c *gin.Context) {
 		RET.Fail(c, 404, nil, "版块不存在")
 		return
 	}
+	uid := BaseController.AuthUID(c)
+	view, post := model.ForumLevels(fid)
+	required, allowed := model.ForumAccessLevel(uid, fid)
+	_, canPost := model.ForumPostLevel(uid, fid)
+	forum["view_level"] = view
+	forum["post_level"] = post
+	forum["user_level"] = model.UserLevel(uid)
+	forum["can_access"] = allowed
+	forum["can_post"] = canPost
+	if !allowed {
+		RET.Fail(c, 403, forum, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		return
+	}
 	forum["types"] = model.Api_types(fid)
 	RET.Success(c, 0, forum, nil)
 }
@@ -113,6 +166,10 @@ func threads(c *gin.Context) {
 	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
 	if err != nil {
 		RET.Fail(c, 400, nil, "fid 参数错误")
+		return
+	}
+	if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
 		return
 	}
 	limit := 20
@@ -158,6 +215,10 @@ func searchForum(c *gin.Context) {
 	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
 	if err != nil {
 		RET.Fail(c, 400, nil, "fid 参数错误")
+		return
+	}
+	if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
+		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
 		return
 	}
 	keyword := c.Query("keyword")
