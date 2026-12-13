@@ -101,8 +101,8 @@ github.com/stretchr/testify v1.8.4/go.mod h1:sz/lmYIOXD/1dqDmKjjqLyZ2RngseejIcXl
 github.com/stretchr/testify v1.10.0/go.mod h1:r2ic/lqez/lEtzL7wO/rwa5dbSLXVDPFyf8C91i36aY=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/tobycroft/AossGoSdk v1.33.0 h1:x6bABj9+lWq6vQb5OYlC3FkRx8STa9AM7xp9jIJRh4U=
-github.com/tobycroft/AossGoSdk v1.33.0/go.mod h1:oje9drgYey0yJnQpDLgXl+nyTYgPMIxEztIMcV9Z1dI=
+github.com/tobycroft/AossGoSdk v1.34.0 h1:fiZxswJG/RaulY6hEj3GQsnRI5IBzMhWfXMd4RgWby4=
+github.com/tobycroft/AossGoSdk v1.34.0/go.mod h1:oje9drgYey0yJnQpDLgXl+nyTYgPMIxEztIMcV9Z1dI=
 github.com/tobycroft/Calc v1.3.5 h1:b/xn6Bizt6pgC3mMiKgIpfQLLQE3SQMfxPN0j7fdjak=
 github.com/tobycroft/Calc v1.3.5/go.mod h1:Rtbth5rVSBICUCh2tH0tQwB1x2SHzhtkyB1FndlETEA=
 github.com/tobycroft/TuuzNet v1.13.8 h1:MebHVioQz+BqsnnZjdaEAEFp11YdoiW4IFHnfAVQuIE=

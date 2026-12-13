@@ -83,14 +83,33 @@ func GetWithBucket(hash, bucket string) string {
 	return ""
 }
 
-func sign(hash, bucket string) string {
-	key := bucket + "|" + hash
+func cacheKey(bucket, hash string) string {
+	return strings.ToLower(strings.TrimSpace(bucket)) + "|" + strings.ToLower(strings.TrimSpace(hash))
+}
+
+func cachedURL(key string) string {
 	if v, ok := cache.Load(key); ok {
 		e := v.(cacheEntry)
 		if time.Now().Before(e.expire) {
 			return e.url
 		}
 		cache.Delete(key)
+	}
+	return ""
+}
+
+func storeURL(key, u string) {
+	keep := ttl() - 600
+	if keep < 60 {
+		keep = 60
+	}
+	cache.Store(key, cacheEntry{url: u, expire: time.Now().Add(time.Duration(keep) * time.Second)})
+}
+
+func sign(hash, bucket string) string {
+	key := cacheKey(bucket, hash)
+	if u := cachedURL(key); u != "" {
+		return u
 	}
 	if app_conf.AossSecret == "" {
 		return ""
@@ -138,18 +157,14 @@ func sign(hash, bucket string) string {
 	if json.Unmarshal(respBody, &ret) != nil || ret.Code != 0 {
 		return ""
 	}
-	u := ret.Data.Url
+	u := ret.Data.FileURL
 	if u == "" {
-		u = ret.Data.FileURL
+		u = ret.Data.Url
 	}
 	if u == "" {
 		return ""
 	}
-	keep := ttl() - 600
-	if keep < 60 {
-		keep = 60
-	}
-	cache.Store(key, cacheEntry{url: u, expire: time.Now().Add(time.Duration(keep) * time.Second)})
+	storeURL(key, u)
 	return u
 }
 
@@ -180,22 +195,155 @@ func Canonicalize(html string) string {
 	})
 }
 
+// Signer 按 bucket+md5 返回已签好的临时地址，供批量改写正文使用。
+type Signer func(bucket, hash string) string
+
 // RewriteHtml 把正文里的规范引用（以及尚未清洗的历史永久地址）改签为 file 临时地址。
 // 论坛设定：只输出临时地址，不做任何回退——签发失败时输出空（src 置空），
 // 既不回退永久地址，也不把 aoss:// 引用吐给前端。
 func RewriteHtml(html string) string {
+	return RewriteHtmlWith(html, GetWithBucket)
+}
+
+// RewriteHtmlWith 用调用方提供的签发函数改写正文；批量场景传入 SignerFor(SignMany(...))。
+func RewriteHtmlWith(html string, signer Signer) string {
 	if html == "" {
 		return html
 	}
-	sign := func(match string, re *regexp.Regexp) string {
+	replace := func(match string, re *regexp.Regexp) string {
 		sub := re.FindStringSubmatch(match)
 		if len(sub) < 3 {
 			return ""
 		}
-		return GetWithBucket(sub[2], sub[1])
+		return signer(sub[1], sub[2])
 	}
-	out := aossRefRe.ReplaceAllStringFunc(html, func(match string) string { return sign(match, aossRefRe) })
-	return aossURLRe.ReplaceAllStringFunc(out, func(match string) string { return sign(match, aossURLRe) })
+	out := aossRefRe.ReplaceAllStringFunc(html, func(match string) string { return replace(match, aossRefRe) })
+	return aossURLRe.ReplaceAllStringFunc(out, func(match string) string { return replace(match, aossURLRe) })
+}
+
+// Ref 一张图片的唯一引用：bucket + 32 位 md5。
+type Ref struct {
+	Bucket string
+	Hash   string
+}
+
+func normalizeRef(bucket, hash string) Ref {
+	return Ref{Bucket: strings.ToLower(strings.TrimSpace(bucket)), Hash: strings.ToLower(strings.TrimSpace(hash))}
+}
+
+func (r Ref) key() string { return cacheKey(r.Bucket, r.Hash) }
+
+func (r Ref) valid() bool { return len(r.Hash) == 32 }
+
+// RefsInHTML 提取正文里所有 AOSS 图片引用（含历史永久地址），供整帖一次性批量签发。
+func RefsInHTML(html string) []Ref {
+	if html == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	refs := []Ref{}
+	add := func(match string, re *regexp.Regexp) {
+		sub := re.FindStringSubmatch(match)
+		if len(sub) < 3 {
+			return
+		}
+		r := normalizeRef(sub[1], sub[2])
+		if !r.valid() || seen[r.key()] {
+			return
+		}
+		seen[r.key()] = true
+		refs = append(refs, r)
+	}
+	for _, m := range aossRefRe.FindAllString(html, -1) {
+		add(m, aossRefRe)
+	}
+	for _, m := range aossURLRe.FindAllString(html, -1) {
+		add(m, aossURLRe)
+	}
+	return refs
+}
+
+// SignerFor 把批量签发结果包装成 RewriteHtmlWith 可用的查询函数。
+func SignerFor(urls map[Ref]string) Signer {
+	return func(bucket, hash string) string {
+		return urls[normalizeRef(bucket, hash)]
+	}
+}
+
+const batchSize = 100
+
+// SignMany 一次批量签发多张图片，可跨 bucket；自动去重并跳过缓存命中的项。
+// 批量接口失败或个别项未命中时回退到单张签发，保持原有可用性。
+func SignMany(refs []Ref) map[Ref]string {
+	out := make(map[Ref]string, len(refs))
+	if len(refs) == 0 || app_conf.AossSecret == "" {
+		return out
+	}
+	pending := make([]Ref, 0, len(refs))
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		ref = normalizeRef(ref.Bucket, ref.Hash)
+		if !ref.valid() || seen[ref.key()] {
+			continue
+		}
+		seen[ref.key()] = true
+		if u := cachedURL(ref.key()); u != "" {
+			out[ref] = u
+			continue
+		}
+		pending = append(pending, ref)
+	}
+	if len(pending) == 0 {
+		return out
+	}
+	file := AossGoSdk.NewV3File(app_conf.AossSecret, "")
+	for start := 0; start < len(pending); start += batchSize {
+		end := start + batchSize
+		if end > len(pending) {
+			end = len(pending)
+		}
+		chunk := pending[start:end]
+		queries := make([]AossGoSdk.V3HashQuery, 0, len(chunk))
+		for _, ref := range chunk {
+			queries = append(queries, AossGoSdk.V3HashQuery{Md5: ref.Hash, Bucket: ref.Bucket, TTL: ttl()})
+		}
+		results, err := file.BatchGetUploadedFileUrlByHash(queries)
+		if err != nil {
+			for _, ref := range chunk {
+				if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+					out[ref] = u
+				}
+			}
+			continue
+		}
+		byKey := make(map[string]AossGoSdk.V3HashQueryResult, len(results))
+		for _, res := range results {
+			byKey[cacheKey(res.Bucket, res.Md5)] = res
+		}
+		for _, ref := range chunk {
+			res, ok := byKey[ref.key()]
+			u := res.File.FileUrl
+			if u == "" {
+				u = res.File.Url
+			}
+			if !ok || !res.Exists || u == "" {
+				if u = GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+					out[ref] = u
+				}
+				continue
+			}
+			storeURL(ref.key(), u)
+			out[ref] = u
+		}
+	}
+	for _, ref := range pending {
+		if _, ok := out[ref]; !ok {
+			if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+				out[ref] = u
+			}
+		}
+	}
+	return out
 }
 
 // FirstRef 提取正文里第一个 aoss://bucket/md5 引用，供看板提取封面图。

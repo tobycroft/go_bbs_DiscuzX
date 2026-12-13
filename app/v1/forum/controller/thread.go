@@ -111,6 +111,26 @@ func threadDetail(c *gin.Context) {
 	}
 	fields := forummodel.Api_post_fields(pids)
 
+	// 整帖图片一次性批量签发：主题正文 + 当前页所有楼层正文 + 附件，
+	// 只发一次（或按 100 张分批）AOSS 请求，避免逐张图片串行签发。
+	tf := forummodel.Api_field(tid)
+	refs := []AossTempUrl.Ref{}
+	if tf != nil {
+		refs = append(refs, AossTempUrl.RefsInHTML(InputToStr(tf["content_html"]))...)
+	}
+	for _, f := range fields {
+		if f != nil {
+			refs = append(refs, AossTempUrl.RefsInHTML(InputToStr(f["content_html"]))...)
+		}
+	}
+	attaches := forummodel.Api_attachments(tid)
+	for _, a := range attaches {
+		h, _ := a["aoss_md5"].(string)
+		bucket, _ := a["aoss_bucket"].(string)
+		refs = append(refs, AossTempUrl.Ref{Bucket: bucket, Hash: h})
+	}
+	signer := AossTempUrl.SignerFor(AossTempUrl.SignMany(refs))
+
 	// 作者信息（头像/用户名/组）
 	authors := map[int64]map[string]interface{}{}
 	if len(uids) > 0 {
@@ -128,8 +148,7 @@ func threadDetail(c *gin.Context) {
 		}
 	}
 
-	// 附件 → 临时地址
-	attaches := forummodel.Api_attachments(tid)
+	// 附件 → 批量签好的临时地址
 	attachList := make([]map[string]interface{}, 0, len(attaches))
 	for _, a := range attaches {
 		h, _ := a["aoss_md5"].(string)
@@ -138,19 +157,19 @@ func threadDetail(c *gin.Context) {
 			"id":          a["id"],
 			"pid":         a["pid"],
 			"name":        a["name"],
-			"url":         AossTempUrl.GetWithBucket(h, bucket),
+			"url":         signer(bucket, h),
 			"md5":         h,
 			"bucket":      bucket,
 			"image_count": 0,
 		})
 	}
-	// 正文里的 AOSS 直链替换为临时地址
+	// 正文里的 AOSS 引用替换为批量签好的临时地址
 	rewriter := func(html interface{}) interface{} {
 		s, _ := html.(string)
 		if s == "" {
 			return s
 		}
-		return AossTempUrl.RewriteHtml(s)
+		return AossTempUrl.RewriteHtmlWith(s, signer)
 	}
 
 	postList := make([]map[string]interface{}, 0, len(posts))
@@ -198,7 +217,6 @@ func threadDetail(c *gin.Context) {
 	}
 
 	// 主题正文
-	tf := forummodel.Api_field(tid)
 	threadOut := map[string]interface{}{
 		"tid":          thread["tid"],
 		"fid":          thread["fid"],

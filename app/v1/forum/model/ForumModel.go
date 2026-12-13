@@ -263,10 +263,22 @@ func Api_dashboard_images() []map[string]interface{} {
 	if err != nil {
 		return images
 	}
-	for _, r := range rows {
-		html, _ := r["content_html"].(string)
+	// 看板封面图同样改为批量签发：先收集每行的第一张图，再一次性换取临时地址。
+	firstRefs := make([]AossTempUrl.Ref, len(rows))
+	refs := make([]AossTempUrl.Ref, 0, len(rows))
+	for i, row := range rows {
+		html, _ := row["content_html"].(string)
 		bucket, hash := AossTempUrl.FirstRef(html)
-		url := AossTempUrl.GetWithBucket(hash, bucket)
+		ref := AossTempUrl.Ref{Bucket: bucket, Hash: hash}
+		firstRefs[i] = ref
+		if ref.Hash != "" {
+			refs = append(refs, ref)
+		}
+	}
+	signer := AossTempUrl.SignerFor(AossTempUrl.SignMany(refs))
+	for i, r := range rows {
+		ref := firstRefs[i]
+		url := signer(ref.Bucket, ref.Hash)
 		if url == "" {
 			continue // 只输出临时地址，签不到就跳过该图
 		}
