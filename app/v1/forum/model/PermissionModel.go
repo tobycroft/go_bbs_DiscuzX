@@ -150,3 +150,42 @@ func CanModerateReport(uid, fid int64) bool {
 func CanModerateForum(uid, fid int64) bool {
 	return IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)
 }
+
+// CanViewThread 主题审核状态是否可见：待审核/拒绝仅作者和管理员可见。
+func CanViewThread(uid int64, thread map[string]interface{}) bool {
+	if thread == nil {
+		return false
+	}
+	status, ok := toInt64(thread["audit_status"])
+	if !ok || status == 1 {
+		return true
+	}
+	author, _ := toInt64(thread["author_uid"])
+	if uid > 0 && author == uid {
+		return true
+	}
+	if IsAdminOrSuperModerator(uid) {
+		return true
+	}
+	fid, _ := toInt64(thread["fid"])
+	return uid > 0 && IsForumModerator(uid, fid)
+}
+
+// CanReadThread 阅读等级是否允许：作者本人与管理员不受限制。
+func CanReadThread(uid int64, thread map[string]interface{}) bool {
+	if thread == nil {
+		return false
+	}
+	required, ok := toInt64(thread["read_level"])
+	if !ok || required <= 0 {
+		return true
+	}
+	author, _ := toInt64(thread["author_uid"])
+	if uid > 0 && author == uid {
+		return true
+	}
+	if IsAdminOrSuperModerator(uid) {
+		return true
+	}
+	return uid > 0 && UserLevel(uid) >= required
+}

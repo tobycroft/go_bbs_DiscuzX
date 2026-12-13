@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -303,4 +304,155 @@ func Api_dashboard() map[string]interface{} {
 		"hot_topics":     Api_dashboard_hot(),
 		"latest_images":  Api_dashboard_images(),
 	}
+}
+
+// EnsureForumSchema 幂等补齐后台需要的字段与表。
+func EnsureForumSchema() {
+	ensureColumn(forumTable, "display_order", "INT NOT NULL DEFAULT 0")
+	ensureColumn(forumTable, "audit_new_threads", "TINYINT(1) NOT NULL DEFAULT 0")
+	ensureColumn(threadTable, "read_level", "INT NOT NULL DEFAULT 0")
+	ensureColumn(threadTable, "audit_status", "TINYINT(1) NOT NULL DEFAULT 1")
+	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL)")
+}
+
+func ensureColumn(table, column, definition string) {
+	raw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?", table, column)
+	if err != nil {
+		return
+	}
+	n, _ := ToInt64Export(raw)
+	if n == 0 {
+		_, _ = CommonModel.RawExec("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition)
+	}
+}
+
+// AdminForumTree 后台树形配置：按分组返回嵌套版块，全部节点带 parent_fid/display_order/audit_new_threads。
+func AdminForumTree() []map[string]interface{} {
+	groups, err := CommonModel.RawQuery("SELECT group_id, name FROM bbs_forum_group ORDER BY sort_order ASC, group_id ASC")
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	rows, err := CommonModel.RawQuery("SELECT fid, parent_fid, group_id, name, audit_new_threads, display_order FROM " + forumTable + " ORDER BY display_order ASC, fid ASC")
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	all := map[int64]map[string]interface{}{}
+	byParent := map[int64][]map[string]interface{}{}
+	ordered := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		fid, ok := ToInt64Export(row["fid"])
+		if !ok || fid <= 0 {
+			continue
+		}
+		row["fid"] = fid
+		row["parent_fid"] = statInt(row["parent_fid"])
+		row["group_id"] = statInt(row["group_id"])
+		row["audit_new_threads"] = statInt(row["audit_new_threads"]) == 1
+		row["display_order"] = statInt(row["display_order"])
+		all[fid] = row
+		ordered = append(ordered, row)
+		pid := row["parent_fid"].(int64)
+		byParent[pid] = append(byParent[pid], row)
+	}
+	var buildNode func(map[string]interface{}, map[int64]bool) map[string]interface{}
+	buildNode = func(node map[string]interface{}, seen map[int64]bool) map[string]interface{} {
+		fid := node["fid"].(int64)
+		seen[fid] = true
+		copyNode := map[string]interface{}{}
+		for k, v := range node {
+			copyNode[k] = v
+		}
+		children := make([]map[string]interface{}, 0)
+		for _, child := range byParent[fid] {
+			childFid := child["fid"].(int64)
+			if seen[childFid] {
+				continue
+			}
+			children = append(children, buildNode(child, seen))
+		}
+		copyNode["children"] = children
+		return copyNode
+	}
+	out := make([]map[string]interface{}, 0, len(groups))
+	for _, g := range groups {
+		gid, _ := ToInt64Export(g["group_id"])
+		forums := make([]map[string]interface{}, 0)
+		for _, node := range ordered {
+			if node["group_id"].(int64) != gid {
+				continue
+			}
+			pid := node["parent_fid"].(int64)
+			if pid != 0 {
+				if _, exists := all[pid]; exists {
+					continue
+				}
+			}
+			forums = append(forums, buildNode(node, map[int64]bool{}))
+		}
+		out = append(out, map[string]interface{}{
+			"group_id": gid,
+			"name":     g["name"],
+			"forums":   forums,
+		})
+	}
+	return out
+}
+
+// UpdateForumTree 保存拖拽后的父子关系与排序，拒绝跨分组挂载和环形结构。
+func UpdateForumTree(nodes []map[string]interface{}) error {
+	rows, err := CommonModel.RawQuery("SELECT fid, group_id FROM " + forumTable)
+	if err != nil {
+		return err
+	}
+	groups := map[int64]int64{}
+	for _, row := range rows {
+		fid, ok := ToInt64Export(row["fid"])
+		if !ok {
+			continue
+		}
+		groups[fid] = statInt(row["group_id"])
+	}
+	parents := map[int64]int64{}
+	orders := map[int64]int64{}
+	for _, node := range nodes {
+		fid, ok := ToInt64Export(node["fid"])
+		if !ok || groups[fid] == 0 {
+			return errors.New("版块不存在")
+		}
+		parent := nodeInt(node["parent_fid"])
+		if parent != 0 {
+			if groups[parent] == 0 {
+				return errors.New("父版块不存在")
+			}
+			if groups[parent] != groups[fid] {
+				return errors.New("不能跨分组挂载版块")
+			}
+		}
+		parents[fid] = parent
+		orders[fid] = nodeInt(node["display_order"])
+	}
+	for fid := range parents {
+		seen := map[int64]bool{}
+		cur := fid
+		for cur != 0 {
+			if seen[cur] {
+				return errors.New("版块层级不能形成循环")
+			}
+			seen[cur] = true
+			cur = parents[cur]
+		}
+	}
+	for fid, parent := range parents {
+		if _, err := CommonModel.RawExec("UPDATE "+forumTable+" SET parent_fid = ?, display_order = ? WHERE fid = ?", parent, orders[fid], fid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func nodeInt(v interface{}) int64 {
+	if b, ok := v.(bool); ok && b {
+		return 1
+	}
+	return statInt(v)
 }

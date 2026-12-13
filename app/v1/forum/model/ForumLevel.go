@@ -15,7 +15,9 @@ import (
 const (
 	viewLevelKey  = "forum_view_level_%d"
 	postLevelKey  = "forum_post_level_%d"
+	auditLevelKey = "forum_audit_new_threads_%d"
 	MaxForumLevel = 100
+	MaxUserLevel  = 6
 )
 
 var levelCache = struct {
@@ -101,17 +103,66 @@ func ForumLevelList() []map[string]interface{} {
 	return out
 }
 
-// UserLevel 用户等级：每 100 积分 1 级，1 级起步；未登录返回 0。
+// UserLevel 用户等级：优先读取管理员设定，否则每 100 积分 1 级；未登录返回 0。
 func UserLevel(uid int64) int64 {
 	if uid <= 0 {
 		return 0
 	}
-	raw, err := CommonModel.RawQueryValue("SELECT credits FROM bbs_member WHERE uid = ?", uid)
+	raw, err := CommonModel.RawQueryValue("SELECT level FROM bbs_user_level WHERE uid = ?", uid)
+	if err == nil && raw != nil {
+		level, _ := ToInt64Export(raw)
+		if level >= 1 && level <= MaxUserLevel {
+			return level
+		}
+	}
+	raw, err = CommonModel.RawQueryValue("SELECT credits FROM bbs_member WHERE uid = ?", uid)
 	if err != nil {
 		return 1
 	}
 	credits, _ := ToInt64Export(raw)
-	return credits/100 + 1
+	level := credits/100 + 1
+	if level > MaxUserLevel {
+		return MaxUserLevel
+	}
+	return level
+}
+
+// ForumAudit 版块新帖是否需要审核。
+func ForumAudit(fid int64) bool {
+	return strings.TrimSpace(levelKV()[fmt.Sprintf(auditLevelKey, fid)]) == "1"
+}
+
+// SetForumAudit 设置版块新帖审核开关。
+func SetForumAudit(fid int64, enabled bool) error {
+	val := "0"
+	if enabled {
+		val = "1"
+	}
+	if err := SystemParamModel.Api_set_val(fmt.Sprintf(auditLevelKey, fid), val); err != nil {
+		return err
+	}
+	levelCache.Lock()
+	levelCache.kv = nil
+	levelCache.Unlock()
+	return nil
+}
+
+// ForumAuditList 后台版块审核配置列表。
+func ForumAuditList() []map[string]interface{} {
+	rows, err := CommonModel.RawQuery("SELECT fid, name FROM bbs_forum ORDER BY display_order ASC, fid ASC")
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		fid, _ := ToInt64Export(row["fid"])
+		out = append(out, map[string]interface{}{
+			"fid":               fid,
+			"name":              row["name"],
+			"audit_new_threads": ForumAudit(fid),
+		})
+	}
+	return out
 }
 
 // ForumAccessLevel 检查版块访问门槛，返回要求等级与是否允许。

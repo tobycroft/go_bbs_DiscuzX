@@ -16,6 +16,7 @@ import (
 
 func ThreadController(route *gin.RouterGroup) {
 	forummodel.EnsureRoleTables()
+	forummodel.EnsureForumSchema()
 	route.GET("/:tid/permission", threadPermission)
 	route.GET("/:tid", threadDetail)
 }
@@ -42,15 +43,19 @@ func threadPermission(c *gin.Context) {
 	view, post := forummodel.ForumLevels(fid)
 	_, canAccess := forummodel.ForumAccessLevel(uid, fid)
 	_, canPost := forummodel.ForumPostLevel(uid, fid)
+	readLevel, _ := forummodel.ToInt64Export(thread["read_level"])
 	RET.Success(c, 0, map[string]interface{}{
 		"can_edit":     forummodel.CanEditThread(uid, tid),
 		"can_moderate": forummodel.IsAdminOrSuperModerator(uid) && forummodel.CanEditThread(uid, tid),
 		"can_report":   uid > 0,
 		"can_access":   canAccess,
 		"can_post":     canPost,
+		"can_read":     forummodel.CanReadThread(uid, thread),
 		"view_level":   view,
 		"post_level":   post,
+		"read_level":   readLevel,
 		"user_level":   forummodel.UserLevel(uid),
+		"audit_status": thread["audit_status"],
 	}, nil)
 }
 
@@ -89,6 +94,17 @@ func threadDetail(c *gin.Context) {
 			"tid": tid, "fid": fid, "view_level": view, "post_level": post,
 			"user_level": forummodel.UserLevel(uid), "can_access": false,
 		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		return
+	}
+	if !forummodel.CanViewThread(uid, thread) {
+		RET.Fail(c, 403, map[string]interface{}{"tid": tid}, "该主题尚未通过审核或已被拒绝")
+		return
+	}
+	if !forummodel.CanReadThread(uid, thread) {
+		readLevel, _ := forummodel.ToInt64Export(thread["read_level"])
+		RET.Fail(c, 403, map[string]interface{}{
+			"tid": tid, "read_level": readLevel, "user_level": forummodel.UserLevel(uid),
+		}, fmt.Sprintf("该主题需要 %d 级用户才能阅读", readLevel))
 		return
 	}
 

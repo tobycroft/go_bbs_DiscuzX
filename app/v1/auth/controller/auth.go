@@ -128,6 +128,7 @@ func login(c *gin.Context) {
 		return
 	}
 	model.Api_update_lastvisit(uid)
+	adminmodel.RecordLogin(uidInt, fmt.Sprint(user["username"]), c.ClientIP(), c.GetHeader("User-Agent"))
 	token := issueToken(uid)
 	RET.Success(c, 0, map[string]interface{}{
 		"uid":   uid,

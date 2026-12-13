@@ -13,6 +13,8 @@ import (
 const roleTable = "bbs_user_role"
 
 func EnsureTables() {
+	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL, KEY idx_level (level)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
+	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_login_log (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, uid BIGINT UNSIGNED NOT NULL, username VARCHAR(100) NOT NULL DEFAULT '', ip VARCHAR(64) NOT NULL DEFAULT '', user_agent VARCHAR(500) NOT NULL DEFAULT '', dateline DATETIME NOT NULL, KEY idx_uid_time (uid, dateline), KEY idx_time (dateline)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
 	_, _ = CommonModel.RawExec(`CREATE TABLE IF NOT EXISTS bbs_user_role (
 		uid BIGINT UNSIGNED NOT NULL,
 		role VARCHAR(32) NOT NULL,
@@ -68,16 +70,16 @@ func ListUsers(keyword string, beforeUID, limit int64) []map[string]interface{} 
 	where := "1 = 1"
 	args := []interface{}{}
 	if keyword != "" {
-		where += " AND (username LIKE ? OR email LIKE ?)"
+		where += " AND (m.username LIKE ? OR m.email LIKE ?)"
 		kw := "%" + keyword + "%"
 		args = append(args, kw, kw)
 	}
 	if beforeUID > 0 {
-		where += " AND uid < ?"
+		where += " AND m.uid < ?"
 		args = append(args, beforeUID)
 	}
 	args = append(args, limit)
-	rows, err := CommonModel.RawQuery("SELECT uid, username, email, group_name, credits, status, regdate, lastvisit FROM bbs_member WHERE "+where+" ORDER BY uid DESC LIMIT ?", args...)
+	rows, err := CommonModel.RawQuery("SELECT m.uid, m.username, m.email, m.group_name, m.credits, m.status, m.regdate, m.lastvisit, COALESCE(ul.level, LEAST(m.credits DIV 100 + 1, 6)) AS level FROM bbs_member m LEFT JOIN bbs_user_level ul ON ul.uid = m.uid WHERE "+where+" ORDER BY m.uid DESC LIMIT ?", args...)
 	if err != nil {
 		return []map[string]interface{}{}
 	}
@@ -242,6 +244,47 @@ func UpdateDashboardSettings(values map[string]int) bool {
 		}
 	}
 	return true
+}
+
+// SetUserLevel 管理员设定用户等级，范围 1~6。
+func SetUserLevel(uid, level, actor int64) bool {
+	if uid <= 0 || level < 1 || level > 6 {
+		return false
+	}
+	_, err := CommonModel.RawExec("INSERT INTO bbs_user_level (uid, level, updated_by, updated_at) VALUES (?,?,?,NOW()) ON DUPLICATE KEY UPDATE level = VALUES(level), updated_by = VALUES(updated_by), updated_at = NOW()", uid, level, actor)
+	return err == nil
+}
+
+// LoginRecords 用户登录记录，uid=0 表示全部用户。
+func LoginRecords(uid, beforeID, limit int64) []map[string]interface{} {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	sql := "SELECT l.id, l.uid, COALESCE(NULLIF(l.username,''), m.username) AS username, l.ip, l.user_agent, l.dateline FROM bbs_login_log l LEFT JOIN bbs_member m ON m.uid = l.uid WHERE 1=1"
+	args := []interface{}{}
+	if uid > 0 {
+		sql += " AND l.uid = ?"
+		args = append(args, uid)
+	}
+	if beforeID > 0 {
+		sql += " AND l.id < ?"
+		args = append(args, beforeID)
+	}
+	sql += " ORDER BY l.id DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := CommonModel.RawQuery(sql, args...)
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// RecordLogin 记录一次成功登录。
+func RecordLogin(uid int64, username, ip, userAgent string) {
+	if uid <= 0 {
+		return
+	}
+	_, _ = CommonModel.RawExec("INSERT INTO bbs_login_log (uid, username, ip, user_agent, dateline) VALUES (?,?,?,?,NOW())", uid, username, ip, userAgent)
 }
 
 // ForumClosed 论坛是否处于关闭维护状态。

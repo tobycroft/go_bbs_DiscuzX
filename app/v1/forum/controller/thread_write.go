@@ -18,6 +18,7 @@ import (
 
 // ThreadWriteController 写操作路由（挂 LoginedController 的组调用）
 func ThreadWriteController(route *gin.RouterGroup) {
+	forummodel.EnsureForumSchema()
 	route.Use(BaseController.LoginedController())
 
 	route.POST("", create)
@@ -83,13 +84,33 @@ func create(c *gin.Context) {
 	}
 	typeid, _ := strconv.ParseInt(c.PostForm("typeid"), 10, 64)
 	typeName := ""
+	readLevel, _ := strconv.ParseInt(c.PostForm("read_level"), 10, 64)
+	if readLevel < 0 {
+		readLevel = 0
+	}
+	maxLevel := forummodel.UserLevel(uid)
+	if forummodel.IsAdminOrSuperModerator(uid) || forummodel.IsForumModerator(uid, f) {
+		maxLevel = forummodel.MaxUserLevel
+	}
+	if readLevel > maxLevel {
+		RET.Fail(c, 403, map[string]interface{}{"user_level": forummodel.UserLevel(uid), "max_read_level": maxLevel}, "阅读等级不能高于您的当前等级")
+		return
+	}
+	auditStatus := int64(1)
+	if forummodel.ForumAudit(f) && !forummodel.IsAdminOrSuperModerator(uid) && !forummodel.IsForumModerator(uid, f) {
+		auditStatus = 0
+	}
 
-	tid, err2 := forummodel.Tx_create_thread(uid, uname, f, typeid, typeName, titleStr, htmlStr, stripTags(htmlStr))
+	tid, err2 := forummodel.Tx_create_thread(uid, uname, f, typeid, typeName, titleStr, htmlStr, stripTags(htmlStr), readLevel, auditStatus)
 	if err2 != nil {
 		RET.Fail(c, 500, nil, "发布失败: "+err2.Error())
 		return
 	}
-	RET.Success(c, 0, map[string]interface{}{"tid": tid}, "发布成功")
+	echo := "发布成功"
+	if auditStatus == 0 {
+		echo = "发布成功，等待管理员审核"
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid, "audit_status": auditStatus}, echo)
 }
 
 // reply 回帖

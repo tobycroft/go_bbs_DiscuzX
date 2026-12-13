@@ -168,7 +168,7 @@ func Api_attachments(tid interface{}) []map[string]interface{} {
 // ---------- 发帖 / 回复（database/sql 事务） ----------
 
 // Tx_create_thread 新建主题：首帖 pid 由 bbs_post 自增分配，返回 tid
-func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string) (int64, error) {
+func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string, readLevel, auditStatus int64) (int64, error) {
 	now := time.Now().Format("2006-01-02 15:04:05")
 	tx, err := database.Database.GetExecuteDB().Begin()
 	if err != nil {
@@ -176,9 +176,9 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 	}
 	defer tx.Rollback()
 	res, err := tx.Exec("INSERT INTO "+threadTable+
-		" (fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, created_at, updated_at)"+
-		" VALUES (?,?,?,?,?,?,?,?,?,0,1,?,?)",
-		fid, typeid, typeName, title, uid, authorName, now, now, authorName, now, now)
+		" (fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, read_level, audit_status, created_at, updated_at)"+
+		" VALUES (?,?,?,?,?,?,?,?,?,0,1,?,?,?,?)",
+		fid, typeid, typeName, title, uid, authorName, now, now, authorName, readLevel, auditStatus, now, now)
 	if err != nil {
 		return 0, err
 	}
@@ -211,6 +211,48 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 	}
 	IndexThread(tid, title, contentText)
 	return tid, nil
+}
+
+// AdminThreadList 后台帖子审核列表。status: -1 全部，0 待审核，1 已通过，2 已拒绝。
+func AdminThreadList(status, beforeTid, limit int64) []map[string]interface{} {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	sql := "SELECT tid, fid, title, author_uid, author_name, read_level, audit_status, dateline FROM " + threadTable + " WHERE 1=1"
+	args := []interface{}{}
+	if status >= 0 && status <= 2 {
+		sql += " AND audit_status = ?"
+		args = append(args, status)
+	}
+	if beforeTid > 0 {
+		sql += " AND tid < ?"
+		args = append(args, beforeTid)
+	}
+	sql += " ORDER BY tid DESC LIMIT ?"
+	args = append(args, limit)
+	rows, err := CommonModel.RawQuery(sql, args...)
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// SetThreadAudit 设置主题审核状态：0 待审核，1 通过，2 拒绝。
+func SetThreadAudit(tid, status int64) bool {
+	if tid <= 0 || status < 0 || status > 2 {
+		return false
+	}
+	_, err := CommonModel.RawExec("UPDATE "+threadTable+" SET audit_status = ?, updated_at = NOW() WHERE tid = ?", status, tid)
+	return err == nil
+}
+
+// SetThreadReadLevel 管理员调整主题阅读等级。
+func SetThreadReadLevel(tid, level int64) bool {
+	if tid <= 0 || level < 0 || level > MaxUserLevel {
+		return false
+	}
+	_, err := CommonModel.RawExec("UPDATE "+threadTable+" SET read_level = ?, updated_at = NOW() WHERE tid = ?", level, tid)
+	return err == nil
 }
 
 // Tx_reply 回帖：position = MAX(position)+1，返回 pid

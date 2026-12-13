@@ -1,6 +1,7 @@
 package BaseController
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +22,8 @@ func JSONBodyToForm() gin.HandlerFunc {
 			c.Request.Method != "GET" && c.Request.Method != "HEAD" {
 			body, err := io.ReadAll(c.Request.Body)
 			if err == nil && len(body) > 0 {
+				// 还原 body，避免后续处理器的 ShouldBindJSON 读到 EOF。
+				c.Request.Body = io.NopCloser(bytes.NewBuffer(body))
 				var m map[string]interface{}
 				if json.Unmarshal(body, &m) == nil {
 					form := url.Values{}

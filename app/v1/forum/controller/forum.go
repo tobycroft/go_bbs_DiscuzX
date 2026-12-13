@@ -13,6 +13,7 @@ import (
 )
 
 func ForumController(route *gin.RouterGroup) {
+	model.EnsureForumSchema()
 	route.GET("/tree", tree)
 	route.GET("/stats", stats)
 	route.GET("/site", site)
@@ -198,10 +199,17 @@ func threads(c *gin.Context) {
 	if kids, kidErr := model.Api_child_fids(fid); kidErr == nil {
 		fids = append(fids, kids...)
 	}
-	list := model.Api_list_by_forum(fids, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
-	hasMore := false
-	if len(list) > limit {
-		hasMore = true
+	rawList := model.Api_list_by_forum(fids, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
+	uid := BaseController.AuthUID(c)
+	list := make([]map[string]interface{}, 0, len(rawList))
+	for _, thread := range rawList {
+		if !model.CanViewThread(uid, thread) || !model.CanReadThread(uid, thread) {
+			continue
+		}
+		list = append(list, thread)
+	}
+	hasMore := len(list) > limit
+	if hasMore {
 		list = list[:limit]
 	}
 	RET.Success(c, 0, map[string]interface{}{
