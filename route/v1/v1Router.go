@@ -2,6 +2,7 @@ package v1
 
 import (
 	"github.com/gin-gonic/gin"
+	admincontroller "main.go/app/v1/admin/controller"
 	authcontroller "main.go/app/v1/auth/controller"
 	chatcontroller "main.go/app/v1/chat/controller"
 	forumcontroller "main.go/app/v1/forum/controller"
@@ -29,6 +30,9 @@ func V1Router(route *gin.RouterGroup) {
 
 	// 聊天（登录态）
 	chatcontroller.ChatController(route.Group("chat"))
+
+	// 管理后台（登录态 + 管理员）
+	admincontroller.AdminController(route.Group("admin"))
 
 	// 上传（登录态）
 	usercontroller.UploadController(route.Group("upload"))

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	adminmodel "main.go/app/v1/admin/model"
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	usermodel "main.go/app/v1/user/model"
@@ -44,6 +45,7 @@ func UserController(route *gin.RouterGroup) {
 		authed.GET("/friend_applies", friendApplies)
 		authed.GET("/pokes", pokes)
 		authed.GET("/credits", credits)
+		authed.GET("/credits/summary", creditsSummary)
 		authed.GET("/notifications", notifications)
 		authed.GET("/notifications/unread", unread)
 		authed.PUT("/notifications/read_all", readAll)
@@ -69,6 +71,7 @@ func publicUser(uid int64) map[string]interface{} {
 		"username":   user["username"],
 		"group_name": user["group_name"],
 		"credits":    user["credits"],
+		"level":      adminmodel.LevelInfo(InputToInt(user["credits"]))["level"],
 		"regdate":    user["regdate"],
 		"avatar_url": avatar,
 		"bio":        profV(prof, "bio"),
@@ -428,6 +431,16 @@ func pokes(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+func creditsSummary(c *gin.Context) {
+	uid := headerUid(c)
+	u := authmodel.Api_find(uid)
+	if u == nil {
+		RET.Fail(c, 404, nil, "用户不存在")
+		return
+	}
+	RET.Success(c, 0, adminmodel.LevelInfo(InputToInt(u["credits"])), nil)
 }
 
 func credits(c *gin.Context) {
