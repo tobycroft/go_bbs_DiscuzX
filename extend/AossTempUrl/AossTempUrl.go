@@ -35,11 +35,10 @@ var (
 )
 
 const (
-	defaultBucket  = "stb_forum"
-	aossEndpoint   = "https://upload.tuuz.cc:433"
-	attachmentBase = "https://image.tuuz.cc:433/attachment/"
-	tempURLPath    = "/v3/file/token/temp_url"
-	defaultTTL     = 86400 // 24h
+	defaultBucket = "stb_forum"
+	aossEndpoint  = "https://upload.tuuz.cc:433"
+	tempURLPath   = "/v3/file/token/temp_url"
+	defaultTTL    = 86400 // 24h
 )
 
 func ttl() int {
@@ -181,19 +180,9 @@ func Canonicalize(html string) string {
 	})
 }
 
-// permanentURL 用 bucket+md5 构造可直接访问的永久地址，仅在响应时生成、不落库。
-// /attachment/<bucket>/<md5>（不带扩展名）可正常取回文件，作为签发失败时的兜底。
-func permanentURL(bucket, hash string) string {
-	bucket = strings.TrimSpace(bucket)
-	hash = strings.ToLower(strings.TrimSpace(hash))
-	if bucket == "" || hash == "" || hash == "0" {
-		return ""
-	}
-	return attachmentBase + bucket + "/" + hash
-}
-
 // RewriteHtml 把正文里的规范引用（以及尚未清洗的历史永久地址）改签为 file 临时地址。
-// 签发失败时回退到永久地址：绝不把 aoss:// 引用吐给前端，浏览器不认识该协议会直接裂图。
+// 论坛设定：只输出临时地址，不做任何回退——签发失败时输出空（src 置空），
+// 既不回退永久地址，也不把 aoss:// 引用吐给前端。
 func RewriteHtml(html string) string {
 	if html == "" {
 		return html
@@ -201,15 +190,9 @@ func RewriteHtml(html string) string {
 	sign := func(match string, re *regexp.Regexp) string {
 		sub := re.FindStringSubmatch(match)
 		if len(sub) < 3 {
-			return match
+			return ""
 		}
-		if u := GetWithBucket(sub[2], sub[1]); u != "" {
-			return u
-		}
-		if u := permanentURL(sub[1], sub[2]); u != "" {
-			return u
-		}
-		return match
+		return GetWithBucket(sub[2], sub[1])
 	}
 	out := aossRefRe.ReplaceAllStringFunc(html, func(match string) string { return sign(match, aossRefRe) })
 	return aossURLRe.ReplaceAllStringFunc(out, func(match string) string { return sign(match, aossURLRe) })
