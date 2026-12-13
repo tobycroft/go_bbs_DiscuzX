@@ -11,6 +11,7 @@ import (
 func ForumController(route *gin.RouterGroup) {
 	route.GET("/tree", tree)
 	route.GET("/stats", stats)
+	route.GET("/dashboard", dashboard)
 	route.GET("/:fid", detail)
 	route.GET("/:fid/threads", threads)
 }
@@ -26,6 +27,10 @@ func tree(c *gin.Context) {
 
 func stats(c *gin.Context) {
 	RET.Success(c, 0, model.Api_stats(), nil)
+}
+
+func dashboard(c *gin.Context) {
+	RET.Success(c, 0, model.Api_dashboard(), nil)
 }
 
 func detail(c *gin.Context) {

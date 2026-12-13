@@ -198,6 +198,15 @@ func RewriteHtml(html string) string {
 	return aossURLRe.ReplaceAllStringFunc(out, func(match string) string { return sign(match, aossURLRe) })
 }
 
+// FirstRef 提取正文里第一个 aoss://bucket/md5 引用，供看板提取封面图。
+func FirstRef(html string) (bucket, hash string) {
+	sub := aossRefRe.FindStringSubmatch(html)
+	if len(sub) < 3 {
+		return "", ""
+	}
+	return sub[1], sub[2]
+}
+
 // GetMany 批量获取（自动去重 + 命中缓存免远程调用），返回 hash -> url。
 func GetMany(hashes []string) map[string]string {
 	out := make(map[string]string, len(hashes))
