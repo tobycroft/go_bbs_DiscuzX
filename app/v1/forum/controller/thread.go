@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
+	usermodel "main.go/app/v1/user/model"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz"
 	"main.go/tuuz/RET"
@@ -38,6 +39,9 @@ func threadDetail(c *gin.Context) {
 	}
 
 	go forummodel.Api_incr_views(tid)
+	if viewUID, e := strconv.ParseInt(c.GetHeader("uid"), 10, 64); e == nil && viewUID > 0 {
+		go usermodel.RecordHistory(viewUID, tid)
+	}
 
 	total := forummodel.Api_post_count(tid)
 	posts := forummodel.Api_posts(tid, page, limit)

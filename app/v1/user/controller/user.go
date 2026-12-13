@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/bcrypt"
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
+	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/extend/AossTempUrl"
@@ -16,6 +18,8 @@ import (
 
 // UserController 用户中心路由（公开的 space/info 不挂登录态）
 func UserController(route *gin.RouterGroup) {
+	usermodel.EnsureTables()
+
 	route.GET("/:uid", info)
 	route.GET("/:uid/threads", space)
 
@@ -24,11 +28,19 @@ func UserController(route *gin.RouterGroup) {
 	{
 		authed.GET("/profile", profile)
 		authed.PUT("/profile", updateProfile)
+		authed.PUT("/account/email", updateEmail)
+		authed.PUT("/account/password", updatePassword)
 		authed.POST("/avatar", avatar)
+		authed.GET("/privacy", privacy)
+		authed.PUT("/privacy", updatePrivacy)
+		authed.GET("/history", history)
+		authed.DELETE("/history", clearHistory)
+		authed.DELETE("/history/:tid", clearHistoryOne)
 		authed.GET("/threads", myThreads)
 		authed.GET("/replies", myReplies)
 		authed.GET("/favorites", myFavorites)
 		authed.GET("/friends", friends)
+		authed.GET("/friend_applies/sent", sentFriendApplies)
 		authed.GET("/friend_applies", friendApplies)
 		authed.GET("/pokes", pokes)
 		authed.GET("/credits", credits)
@@ -153,6 +165,9 @@ func profile(c *gin.Context) {
 	}
 	u["threads"] = countOf("bbs_member_count", "threads", uid)
 	u["replies"] = countOf("bbs_member_count", "replies", uid)
+	u["readme"] = profV(authmodel.ProfileFind(uid), "bio")
+	u["email"] = authmodel.Api_find(uid)["email"]
+	u["privacy"] = usermodel.GetPrivacy(uid)
 	RET.Success(c, 0, u, nil)
 }
 
@@ -172,6 +187,9 @@ func updateProfile(c *gin.Context) {
 	}
 	if c.PostForm("bio") != "" {
 		data["bio"] = c.PostForm("bio")
+	}
+	if c.PostForm("readme") != "" {
+		data["bio"] = c.PostForm("readme")
 	}
 	if c.PostForm("birthday") != "" {
 		data["birthday"] = c.PostForm("birthday")
@@ -246,9 +264,131 @@ func myFavorites(c *gin.Context) {
 	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
 }
 
+func updateEmail(c *gin.Context) {
+	uid := headerUid(c)
+	email := strings.TrimSpace(c.PostForm("email"))
+	if email == "" || len(email) > 100 || !strings.Contains(email, "@") {
+		RET.Fail(c, 400, nil, "邮箱格式不正确")
+		return
+	}
+	if _, err := CommonModel.RawExec("UPDATE bbs_member SET email = ?, updated_at = NOW() WHERE uid = ?", email, uid); err != nil {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"email": email}, "邮箱已更新")
+}
+
+func updatePassword(c *gin.Context) {
+	uid := headerUid(c)
+	oldPassword := c.PostForm("old_password")
+	newPassword := c.PostForm("new_password")
+	if len(newPassword) < 6 {
+		RET.Fail(c, 400, nil, "新密码至少 6 位")
+		return
+	}
+	u := authmodel.Api_find(uid)
+	if u == nil {
+		RET.Fail(c, 404, nil, "用户不存在")
+		return
+	}
+	hash, _ := u["password_hash"].(string)
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(oldPassword)) != nil {
+		RET.Fail(c, 400, nil, "原密码不正确")
+		return
+	}
+	newHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		RET.Fail(c, 500, nil, "密码处理失败")
+		return
+	}
+	if _, err := CommonModel.RawExec("UPDATE bbs_member SET password_hash = ?, updated_at = NOW() WHERE uid = ?", string(newHash), uid); err != nil {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
+	RET.Success(c, 0, nil, "密码已更新")
+}
+
+func privacy(c *gin.Context) {
+	uid := headerUid(c)
+	RET.Success(c, 0, usermodel.GetPrivacy(uid), nil)
+}
+
+func updatePrivacy(c *gin.Context) {
+	uid := headerUid(c)
+	data := map[string]interface{}{}
+	for _, key := range []string{"allow_search", "allow_friend", "show_online", "history_enabled"} {
+		if v, ok := privacyFlag(c, key); ok {
+			data[key] = v
+		}
+	}
+	if !usermodel.UpdatePrivacy(uid, data) {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
+	RET.Success(c, 0, usermodel.GetPrivacy(uid), "隐私设置已保存")
+}
+
+func privacyFlag(c *gin.Context, key string) (int64, bool) {
+	v := c.PostForm(key)
+	if v == "" {
+		return 0, false
+	}
+	n := InputToInt(v)
+	if n < 0 || n > 1 {
+		return 0, false
+	}
+	return n, true
+}
+
+func history(c *gin.Context) {
+	uid := headerUid(c)
+	beforeTid := queryInt(c, "before_tid")
+	limit := queryInt(c, "limit")
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	list := usermodel.HistoryList(uid, beforeTid, limit)
+	RET.Success(c, 0, map[string]interface{}{"list": list, "has_more": len(list) >= int(limit)}, nil)
+}
+
+func clearHistory(c *gin.Context) {
+	uid := headerUid(c)
+	if _, err := CommonModel.RawExec("DELETE FROM bbs_user_history WHERE uid = ?", uid); err != nil {
+		RET.Fail(c, 500, nil, "操作失败")
+		return
+	}
+	RET.Success(c, 0, nil, "浏览历史已清空")
+}
+
+func clearHistoryOne(c *gin.Context) {
+	uid := headerUid(c)
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil || tid <= 0 {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	if _, err := CommonModel.RawExec("DELETE FROM bbs_user_history WHERE uid = ? AND tid = ?", uid, tid); err != nil {
+		RET.Fail(c, 500, nil, "操作失败")
+		return
+	}
+	RET.Success(c, 0, nil, "已删除")
+}
+
+func sentFriendApplies(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT a.id, a.to_uid, a.message, a.status, a.dateline, m.username AS target_name
+		FROM bbs_friend_apply a LEFT JOIN bbs_member m ON m.uid = a.to_uid
+		WHERE a.uid = ? ORDER BY a.id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, rows, nil)
+}
+
 func friends(c *gin.Context) {
 	uid := headerUid(c)
-	rows, err := CommonModel.RawQuery(`SELECT f.friend_uid, m.username AS friend_name, m.group_id,
+	rows, err := CommonModel.RawQuery(`SELECT f.friend_uid, m.username AS friend_name, m.group_name,
 		COALESCE(p.avatar_hash,'') AS avatar_hash
 		FROM bbs_friend f
 		LEFT JOIN bbs_member m ON m.uid = f.friend_uid

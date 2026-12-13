@@ -2,8 +2,11 @@ package controller
 
 import (
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/tuuz/RET"
@@ -150,7 +153,15 @@ func friendApply(c *gin.Context) {
 		RET.Success(c, 0, nil, "已经是好友了")
 		return
 	}
-	message := c.PostForm("message")
+	if !usermodel.AllowFriend(toUID) {
+		RET.Fail(c, 403, nil, "对方不允许添加好友")
+		return
+	}
+	message := strings.TrimSpace(c.PostForm("message"))
+	if utf8.RuneCountInString(message) > 12 {
+		RET.Fail(c, 400, nil, "申请内容最多 12 个字符")
+		return
+	}
 	// 不重复发申请
 	pending, _ := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_friend_apply WHERE uid = ? AND to_uid = ? AND status = 0", uid, toUID)
 	if cnt, ok := pending.(int64); ok && cnt > 0 {
