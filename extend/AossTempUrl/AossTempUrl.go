@@ -35,10 +35,11 @@ var (
 )
 
 const (
-	defaultBucket = "stb_forum"
-	aossEndpoint  = "https://upload.tuuz.cc:433"
-	tempURLPath   = "/v3/file/token/temp_url"
-	defaultTTL    = 86400 // 24h
+	defaultBucket  = "stb_forum"
+	aossEndpoint   = "https://upload.tuuz.cc:433"
+	attachmentBase = "https://image.tuuz.cc:433/attachment/"
+	tempURLPath    = "/v3/file/token/temp_url"
+	defaultTTL     = 86400 // 24h
 )
 
 func ttl() int {
@@ -180,7 +181,19 @@ func Canonicalize(html string) string {
 	})
 }
 
+// permanentURL 用 bucket+md5 构造可直接访问的永久地址，仅在响应时生成、不落库。
+// /attachment/<bucket>/<md5>（不带扩展名）可正常取回文件，作为签发失败时的兜底。
+func permanentURL(bucket, hash string) string {
+	bucket = strings.TrimSpace(bucket)
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if bucket == "" || hash == "" || hash == "0" {
+		return ""
+	}
+	return attachmentBase + bucket + "/" + hash
+}
+
 // RewriteHtml 把正文里的规范引用（以及尚未清洗的历史永久地址）改签为 file 临时地址。
+// 签发失败时回退到永久地址：绝不把 aoss:// 引用吐给前端，浏览器不认识该协议会直接裂图。
 func RewriteHtml(html string) string {
 	if html == "" {
 		return html
@@ -191,6 +204,9 @@ func RewriteHtml(html string) string {
 			return match
 		}
 		if u := GetWithBucket(sub[2], sub[1]); u != "" {
+			return u
+		}
+		if u := permanentURL(sub[1], sub[2]); u != "" {
 			return u
 		}
 		return match
