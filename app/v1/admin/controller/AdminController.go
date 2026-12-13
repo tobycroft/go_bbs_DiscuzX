@@ -58,11 +58,12 @@ func superAdminOnly(c *gin.Context) {
 }
 
 func users(c *gin.Context) {
-	beforeUID, _ := strconv.ParseInt(c.Query("before_uid"), 10, 64)
-	beforeRegdate := strings.TrimSpace(c.Query("before_regdate"))
+	page, _ := strconv.ParseInt(c.Query("page"), 10, 64)
 	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 64)
-	list := adminmodel.ListUsers(strings.TrimSpace(c.Query("q")), beforeRegdate, beforeUID, limit)
-	RET.Success(c, 0, map[string]interface{}{"list": list, "has_more": len(list) >= int(limitOr(limit, 30))}, nil)
+	list, total, pageCount := adminmodel.ListUsers(strings.TrimSpace(c.Query("q")), page, limit)
+	RET.Success(c, 0, map[string]interface{}{
+		"list": list, "total": total, "page": page, "page_count": pageCount,
+	}, nil)
 }
 
 func adjustCredits(c *gin.Context) {

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -62,10 +63,13 @@ func ValidRole(role string) bool {
 	return false
 }
 
-// ListUsers 用户列表，beforeUID=0 表示第一页。
-func ListUsers(keyword, beforeRegdate string, beforeUID, limit int64) []map[string]interface{} {
+// ListUsers 用户列表：按注册时间倒序分页，返回当前页与总数。
+func ListUsers(keyword string, page, limit int64) ([]map[string]interface{}, int64, int64) {
 	if limit <= 0 || limit > 100 {
 		limit = 30
+	}
+	if page < 1 {
+		page = 1
 	}
 	where := "1 = 1"
 	args := []interface{}{}
@@ -74,16 +78,18 @@ func ListUsers(keyword, beforeRegdate string, beforeUID, limit int64) []map[stri
 		kw := "%" + keyword + "%"
 		args = append(args, kw, kw)
 	}
-	if beforeUID > 0 && strings.TrimSpace(beforeRegdate) != "" {
-		where += " AND (m.regdate < ? OR (m.regdate = ? AND m.uid < ?))"
-		args = append(args, beforeRegdate, beforeRegdate, beforeUID)
+	var total int64
+	if raw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_member m WHERE "+where, args...); err == nil {
+		total, _ = strconv.ParseInt(strings.TrimSpace(fmt.Sprint(raw)), 10, 64)
 	}
-	args = append(args, limit)
-	rows, err := CommonModel.RawQuery("SELECT m.uid, m.username, m.email, m.group_name, m.credits, m.status, m.regdate, m.lastvisit, COALESCE(ul.level, LEAST(m.credits DIV 100 + 1, 6)) AS level FROM bbs_member m LEFT JOIN bbs_user_level ul ON ul.uid = m.uid WHERE "+where+" ORDER BY m.regdate DESC, m.uid DESC LIMIT ?", args...)
+	pageCount := (total + limit - 1) / limit
+	queryArgs := append([]interface{}{}, args...)
+	queryArgs = append(queryArgs, (page-1)*limit, limit)
+	rows, err := CommonModel.RawQuery("SELECT m.uid, m.username, m.email, m.group_name, m.credits, m.status, m.regdate, m.lastvisit, COALESCE(ul.level, LEAST(m.credits DIV 100 + 1, 6)) AS level FROM bbs_member m LEFT JOIN bbs_user_level ul ON ul.uid = m.uid WHERE "+where+" ORDER BY m.regdate DESC, m.uid DESC LIMIT ?, ?", queryArgs...)
 	if err != nil {
-		return []map[string]interface{}{}
+		return []map[string]interface{}{}, total, pageCount
 	}
-	return rows
+	return rows, total, pageCount
 }
 
 // ListRoles 查看某用户角色。
