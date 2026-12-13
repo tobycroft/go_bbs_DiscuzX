@@ -24,7 +24,7 @@ func ForumGuard() gin.HandlerFunc {
 			path = c.Request.URL.Path
 		}
 		switch path {
-		case "/v1/", "/v1/auth/captcha", "/v1/auth/login", "/v1/auth/logout", "/v1/forum/site":
+		case "/v1/", "/v1/auth/captcha", "/v1/auth/login", "/v1/auth/logout", "/v1/forum/site", "/v1/collector/ingest":
 			c.Next()
 			return
 		}

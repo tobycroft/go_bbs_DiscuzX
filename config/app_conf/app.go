@@ -68,6 +68,7 @@ func _ready() {
 	if n, err := strconv.Atoi(ConfEnv.Or(secure["RateLimitPerMinute"], "SECURE_RATE_LIMIT_PER_MINUTE")); err == nil && n > 0 {
 		RateLimitPerMinute = n
 	}
+	CollectorToken = ConfEnv.Or(secure["CollectorToken"], "COLLECTOR_TOKEN")
 }
 
 func splitList(v string) []string {

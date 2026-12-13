@@ -5,6 +5,7 @@ import (
 	admincontroller "main.go/app/v1/admin/controller"
 	authcontroller "main.go/app/v1/auth/controller"
 	chatcontroller "main.go/app/v1/chat/controller"
+	collectorcontroller "main.go/app/v1/collector/controller"
 	forumcontroller "main.go/app/v1/forum/controller"
 	usercontroller "main.go/app/v1/user/controller"
 )
@@ -17,6 +18,9 @@ func V1Router(route *gin.RouterGroup) {
 	// 论坛（公开读）
 	forumcontroller.ForumController(route.Group("forum"))
 	forumcontroller.SearchController(route.Group("search"))
+
+	// 采集器批量写入（共享令牌鉴权）
+	collectorcontroller.CollectorController(route.Group("collector"))
 
 	// 主题（公开读 + 登录态写）
 	forumcontroller.ThreadController(route.Group("thread"))

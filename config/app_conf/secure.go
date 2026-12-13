@@ -24,3 +24,7 @@ const LogSql = false
 // RateLimitPerMinute 是单 IP 每分钟的请求上限，0 表示关闭限流。
 // 可以在 conf.ini 的 [secure] 段用 RateLimitPerMinute 覆盖。
 var RateLimitPerMinute = 600
+
+// CollectorToken 是论坛端采集器批量写入接口的共享令牌。
+// conf.ini [secure] CollectorToken 或 COLLECTOR_TOKEN 环境变量提供；为空时接口拒绝所有请求。
+var CollectorToken = ""
