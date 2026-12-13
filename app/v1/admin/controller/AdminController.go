@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.GET("/roles", roles)
 		authed.POST("/roles", assignRole)
 		authed.DELETE("/roles", revokeRole)
+		authed.GET("/dashboard-settings", dashboardSettings)
+		authed.PUT("/dashboard-settings", updateDashboardSettings)
 	}
 }
 
@@ -94,6 +97,34 @@ func revokeRole(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, nil, "角色已撤销")
+}
+
+func dashboardSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.DashboardSettings(), nil)
+}
+
+func updateDashboardSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	values := map[string]int{}
+	for _, key := range adminmodel.DashboardKeys() {
+		v := body[key]
+		if v == nil {
+			v = adminParam(c, key)
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(v)))
+		if err != nil {
+			n = 0
+		}
+		values[key] = n
+	}
+	if !adminmodel.UpdateDashboardSettings(values) {
+		RET.Fail(c, 400, nil, "数量必须是 1 到 50 之间的整数")
+		return
+	}
+	RET.Success(c, 0, adminmodel.DashboardSettings(), "看板配置已保存")
 }
 
 func adminParam(c *gin.Context, key string) string {

@@ -1,9 +1,11 @@
 package model
 
 import (
+	"strconv"
 	"strings"
 
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/config/app_conf"
 )
 
@@ -173,4 +175,56 @@ func toInt64(v interface{}) int64 {
 
 func trim(v string) string {
 	return strings.TrimSpace(v)
+}
+
+const (
+	dashboardDefaultCount = 12
+	dashboardMinCount     = 1
+	dashboardMaxCount     = 50
+)
+
+var dashboardKeys = []string{
+	SystemParamModel.DashboardKeyImage,
+	SystemParamModel.DashboardKeyThreads,
+	SystemParamModel.DashboardKeyReplies,
+	SystemParamModel.DashboardKeyHot,
+}
+
+// DashboardKeys 后台接口据此遍历/校验四项配置。
+func DashboardKeys() []string {
+	return append([]string(nil), dashboardKeys...)
+}
+
+func normalizeDashboardCount(v string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil || n < dashboardMinCount || n > dashboardMaxCount {
+		return dashboardDefaultCount
+	}
+	return n
+}
+
+// DashboardSettings 读取四项数量配置（缺失或非法时回退默认值 12）。
+func DashboardSettings() map[string]interface{} {
+	kv := SystemParamModel.Api_KV()
+	out := make(map[string]interface{}, len(dashboardKeys))
+	for _, key := range dashboardKeys {
+		out[key] = normalizeDashboardCount(kv[key])
+	}
+	return out
+}
+
+// UpdateDashboardSettings 校验并写入四项数量配置，范围 1~50。
+func UpdateDashboardSettings(values map[string]int) bool {
+	for _, key := range dashboardKeys {
+		n, ok := values[key]
+		if !ok || n < dashboardMinCount || n > dashboardMaxCount {
+			return false
+		}
+	}
+	for _, key := range dashboardKeys {
+		if err := SystemParamModel.Api_set_val(key, strconv.Itoa(values[key])); err != nil {
+			return false
+		}
+	}
+	return true
 }

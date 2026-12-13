@@ -2,6 +2,7 @@ package SystemParamModel
 
 import (
 	"github.com/tobycroft/gorose-pro"
+	"main.go/common/BaseModel/CommonModel"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 )
@@ -47,4 +48,21 @@ func Api_select() []gorose.Data {
 	} else {
 		return ret
 	}
+}
+
+// 首页看板四类数量配置键，后台接口与看板接口共用，避免各处硬编码漂移。
+const (
+	DashboardKeyImage   = "dashboard_image_count"
+	DashboardKeyThreads = "dashboard_latest_threads_count"
+	DashboardKeyReplies = "dashboard_latest_replies_count"
+	DashboardKeyHot     = "dashboard_hot_topics_count"
+)
+
+// Api_set_val 按主键 key 写入/更新 KV 参数（upsert）。
+func Api_set_val(key string, val string) error {
+	_, err := CommonModel.RawExec(
+		"INSERT INTO "+Table+" (`key`, `val`, `updated_at`) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE `val` = VALUES(`val`), `updated_at` = NOW()",
+		key, val,
+	)
+	return err
 }
