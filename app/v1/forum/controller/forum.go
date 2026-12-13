@@ -5,12 +5,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"main.go/app/v1/forum/model"
+	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/tuuz/RET"
 )
 
 func ForumController(route *gin.RouterGroup) {
 	route.GET("/tree", tree)
 	route.GET("/stats", stats)
+	route.GET("/site", site)
 	route.GET("/dashboard", dashboard)
 	route.GET("/:fid", detail)
 	route.GET("/:fid/threads", threads)
@@ -51,6 +53,11 @@ func tree(c *gin.Context) {
 
 func stats(c *gin.Context) {
 	RET.Success(c, 0, model.Api_stats(), nil)
+}
+
+// site 站点公开设置（名称与 Logo），供页头/页脚/标题展示。
+func site(c *gin.Context) {
+	RET.Success(c, 0, SystemParamModel.SiteSettings(), nil)
 }
 
 func dashboard(c *gin.Context) {

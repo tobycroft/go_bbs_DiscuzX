@@ -228,3 +228,24 @@ func UpdateDashboardSettings(values map[string]int) bool {
 	}
 	return true
 }
+
+// SiteSettings 读取站点名称与 Logo 配置。
+func SiteSettings() map[string]string {
+	return SystemParamModel.SiteSettings()
+}
+
+// UpdateSiteSettings 校验并写入站点名称与 Logo；名称不能为空，Logo 允许为空以恢复默认文字 Logo。
+func UpdateSiteSettings(name, logo string) bool {
+	name = strings.TrimSpace(name)
+	logo = strings.TrimSpace(logo)
+	if name == "" || len([]rune(name)) > 60 || len([]rune(logo)) > 500 {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyName, name); err != nil {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyLogo, logo); err != nil {
+		return false
+	}
+	return true
+}

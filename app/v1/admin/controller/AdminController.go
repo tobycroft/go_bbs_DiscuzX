@@ -22,6 +22,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.DELETE("/roles", revokeRole)
 		authed.GET("/dashboard-settings", dashboardSettings)
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
+		authed.GET("/site-settings", siteSettings)
+		authed.PUT("/site-settings", updateSiteSettings)
 	}
 }
 
@@ -125,6 +127,30 @@ func updateDashboardSettings(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, adminmodel.DashboardSettings(), "看板配置已保存")
+}
+
+func siteSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.SiteSettings(), nil)
+}
+
+func updateSiteSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	name := adminParam(c, "site_name")
+	if v, ok := body["site_name"]; ok && v != nil {
+		name = fmt.Sprint(v)
+	}
+	logo := adminParam(c, "site_logo")
+	if v, ok := body["site_logo"]; ok && v != nil {
+		logo = fmt.Sprint(v)
+	}
+	if !adminmodel.UpdateSiteSettings(name, logo) {
+		RET.Fail(c, 400, nil, "站点名称或 Logo 参数错误")
+		return
+	}
+	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")
 }
 
 func adminParam(c *gin.Context, key string) string {

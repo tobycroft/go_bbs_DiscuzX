@@ -56,7 +56,29 @@ const (
 	DashboardKeyThreads = "dashboard_latest_threads_count"
 	DashboardKeyReplies = "dashboard_latest_replies_count"
 	DashboardKeyHot     = "dashboard_hot_topics_count"
+
+	// SiteKeyName / SiteKeyLogo 站点名称与站点 Logo（图片地址）。
+	SiteKeyName = "site_name"
+	SiteKeyLogo = "site_logo"
 )
+
+const (
+	DefaultSiteName = "DiscuzX 社区"
+	DefaultSiteLogo = ""
+)
+
+// SiteSettings 读取站点名称与 Logo；未配置时返回默认值。
+func SiteSettings() map[string]string {
+	kv := Api_KV()
+	name := kv[SiteKeyName]
+	if name == "" {
+		name = DefaultSiteName
+	}
+	return map[string]string{
+		"site_name": name,
+		"site_logo": kv[SiteKeyLogo],
+	}
+}
 
 // Api_set_val 按主键 key 写入/更新 KV 参数（upsert）。
 func Api_set_val(key string, val string) error {
