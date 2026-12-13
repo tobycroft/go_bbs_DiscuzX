@@ -1,8 +1,11 @@
 package SystemParamModel
 
 import (
+	"strings"
+
 	"github.com/tobycroft/gorose-pro"
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/extend/AossTempUrl"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 )
@@ -57,26 +60,38 @@ const (
 	DashboardKeyReplies = "dashboard_latest_replies_count"
 	DashboardKeyHot     = "dashboard_hot_topics_count"
 
-	// SiteKeyName / SiteKeyLogo 站点名称与站点 Logo（图片地址）。
-	SiteKeyName = "site_name"
-	SiteKeyLogo = "site_logo"
+	// SiteKeyName / SiteKeyLogo / SiteKeyLogoHash / SiteKeyFooter 站点名称、Logo 与页脚。
+	SiteKeyName     = "site_name"
+	SiteKeyLogo     = "site_logo"
+	SiteKeyLogoHash = "site_logo_hash"
+	SiteKeyFooter   = "site_footer"
 )
 
 const (
-	DefaultSiteName = "DiscuzX 社区"
-	DefaultSiteLogo = ""
+	DefaultSiteName   = "DiscuzX 社区"
+	DefaultSiteLogo   = ""
+	DefaultSiteFooter = ""
 )
 
-// SiteSettings 读取站点名称与 Logo；未配置时返回默认值。
+// SiteSettings 读取站点名称、Logo 与页脚；Logo 存 AOSS hash 时按 hash 现签临时地址。
 func SiteSettings() map[string]string {
 	kv := Api_KV()
 	name := kv[SiteKeyName]
 	if name == "" {
 		name = DefaultSiteName
 	}
+	logo := kv[SiteKeyLogo]
+	logoHash := strings.ToLower(strings.TrimSpace(kv[SiteKeyLogoHash]))
+	if logoHash != "" {
+		if signed := AossTempUrl.Get(logoHash); signed != "" {
+			logo = signed
+		}
+	}
 	return map[string]string{
-		"site_name": name,
-		"site_logo": kv[SiteKeyLogo],
+		"site_name":      name,
+		"site_logo":      logo,
+		"site_logo_hash": logoHash,
+		"site_footer":    kv[SiteKeyFooter],
 	}
 }
 

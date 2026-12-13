@@ -297,22 +297,42 @@ func SetForumClosed(closed bool) bool {
 	return ForumStatus.Set(closed) == nil
 }
 
-// SiteSettings 读取站点名称与 Logo 配置。
+// SiteSettings 读取站点名称、Logo 与 Footer 配置。
 func SiteSettings() map[string]string {
 	return SystemParamModel.SiteSettings()
 }
 
-// UpdateSiteSettings 校验并写入站点名称与 Logo；名称不能为空，Logo 允许为空以恢复默认文字 Logo。
-func UpdateSiteSettings(name, logo string) bool {
+// UpdateSiteSettings 校验并写入站点名称、Logo 与 Footer。
+// Logo 走 AOSS 上传时只存 hash，展示时由前端按 hash 现签临时地址，避免临时 URL 过期。
+func UpdateSiteSettings(name, logo, logoHash, footer string) bool {
 	name = strings.TrimSpace(name)
 	logo = strings.TrimSpace(logo)
-	if name == "" || len([]rune(name)) > 60 || len([]rune(logo)) > 500 {
+	logoHash = strings.ToLower(strings.TrimSpace(logoHash))
+	footer = strings.TrimSpace(footer)
+	if name == "" || len([]rune(name)) > 60 || len([]rune(logo)) > 500 || len([]rune(footer)) > 2000 {
 		return false
+	}
+	if logoHash != "" {
+		if len(logoHash) != 32 {
+			return false
+		}
+		for _, ch := range logoHash {
+			if !strings.ContainsRune("0123456789abcdef", ch) {
+				return false
+			}
+		}
+		logo = ""
 	}
 	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyName, name); err != nil {
 		return false
 	}
 	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyLogo, logo); err != nil {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyLogoHash, logoHash); err != nil {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyFooter, footer); err != nil {
 		return false
 	}
 	return true

@@ -184,7 +184,15 @@ func updateSiteSettings(c *gin.Context) {
 	if v, ok := body["site_logo"]; ok && v != nil {
 		logo = fmt.Sprint(v)
 	}
-	if !adminmodel.UpdateSiteSettings(name, logo) {
+	logoHash := adminParam(c, "site_logo_hash")
+	if v, ok := body["site_logo_hash"]; ok && v != nil {
+		logoHash = fmt.Sprint(v)
+	}
+	footer := adminParam(c, "site_footer")
+	if v, ok := body["site_footer"]; ok && v != nil {
+		footer = fmt.Sprint(v)
+	}
+	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer) {
 		RET.Fail(c, 400, nil, "站点名称或 Logo 参数错误")
 		return
 	}
