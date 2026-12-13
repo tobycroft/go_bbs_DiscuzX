@@ -13,7 +13,7 @@ require (
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/shopspring/decimal v1.6.0
-	github.com/tobycroft/AossGoSdk v1.34.0
+	github.com/tobycroft/AossGoSdk v1.34.1
 	github.com/tobycroft/Calc v1.3.5
 	github.com/tobycroft/TuuzNet v1.13.8
 	github.com/tobycroft/gorose-pro v1.18.3

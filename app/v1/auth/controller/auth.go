@@ -28,7 +28,7 @@ func AuthController(route *gin.RouterGroup) {
 	route.POST("/logout", logout)
 }
 
-// captcha AOSS 单字符逐帧 GIF 验证码：{captcha_id, image(data URI)}
+// captcha AOSS V3 静态 4 位数字验证码：{captcha_id, image(data URI)}
 func captcha(c *gin.Context) {
 	ident, image, err := AossCaptcha.Create()
 	if err != nil {

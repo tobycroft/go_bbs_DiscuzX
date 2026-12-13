@@ -3,7 +3,6 @@ package ASMS
 import (
 	"errors"
 
-	"github.com/tobycroft/AossGoSdk"
 	ConfEnv "main.go/tuuz/ConfEnv"
 )
 
@@ -31,10 +30,8 @@ func _ready() {
 }
 
 func Sms_send(phone, quhao, text, ip any) error {
-	var sms AossGoSdk.ASMS
-	sms.Name = name
-	sms.Token = token
-	return sms.Sms_send(phone, quhao, text, ip)
+	// AossGoSdk v1.34.1 已移除 ASMS，本项目当前也未使用短信发送。
+	return errors.New("短信接口已下线")
 }
 
 func Sms_single(phone any, quhao, text, ip any, code int64) error {
