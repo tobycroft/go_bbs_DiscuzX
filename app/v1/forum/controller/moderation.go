@@ -41,6 +41,7 @@ func moderationScope(c *gin.Context) {
 	RET.Success(c, 0, map[string]interface{}{
 		"uid":                uid,
 		"is_admin":           adminmodel.IsAdmin(uid),
+		"is_super_admin":     adminmodel.IsSuperAdmin(uid),
 		"is_super_moderator": forummodel.HasRole(uid, "super_moderator", 0),
 		"is_moderator":       len(fids) > 0,
 		"moderator_fids":     fids,

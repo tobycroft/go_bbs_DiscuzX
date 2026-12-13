@@ -26,7 +26,7 @@ func AdminController(route *gin.RouterGroup) {
 		authed.GET("/site-settings", siteSettings)
 		authed.PUT("/site-settings", updateSiteSettings)
 		authed.GET("/forum-status", forumStatus)
-		authed.PUT("/forum-status", updateForumStatus)
+		authed.PUT("/forum-status", superAdminOnly, updateForumStatus)
 		authed.GET("/forum-levels", forumLevels)
 		authed.PUT("/forum-levels", updateForumLevels)
 	}
@@ -36,6 +36,15 @@ func adminOnly(c *gin.Context) {
 	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
 	if err != nil || !adminmodel.IsAdmin(uid) {
 		RET.Fail(c, 403, nil, "需要管理员权限")
+		return
+	}
+	c.Next()
+}
+
+func superAdminOnly(c *gin.Context) {
+	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	if err != nil || !adminmodel.IsSuperAdmin(uid) {
+		RET.Fail(c, 403, nil, "需要超级管理员权限")
 		return
 	}
 	c.Next()
@@ -84,6 +93,13 @@ func assignRole(c *gin.Context) {
 	}
 	role := strings.TrimSpace(c.PostForm("role"))
 	fid, _ := strconv.ParseInt(c.PostForm("fid"), 10, 64)
+	if role == "admin" {
+		actorUID, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+		if err != nil || !adminmodel.IsSuperAdmin(actorUID) {
+			RET.Fail(c, 403, nil, "只有超级管理员可以分配管理员")
+			return
+		}
+	}
 	if !adminmodel.AssignRole(uid, role, fid) {
 		RET.Fail(c, 400, nil, "角色或版块参数错误")
 		return
@@ -99,6 +115,13 @@ func revokeRole(c *gin.Context) {
 	}
 	role := strings.TrimSpace(adminParam(c, "role"))
 	fid, _ := strconv.ParseInt(adminParam(c, "fid"), 10, 64)
+	if role == "admin" {
+		actorUID, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+		if err != nil || !adminmodel.IsSuperAdmin(actorUID) {
+			RET.Fail(c, 403, nil, "只有超级管理员可以撤销管理员")
+			return
+		}
+	}
 	if !adminmodel.RevokeRole(uid, role, fid) {
 		RET.Fail(c, 400, nil, "角色或版块参数错误")
 		return

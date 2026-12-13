@@ -42,7 +42,7 @@ func IsAdminOrSuperModerator(uid int64) bool {
 			return true
 		}
 	}
-	return HasRole(uid, "admin", 0) || HasRole(uid, "super_moderator", 0)
+	return HasRole(uid, "super_admin", 0) || HasRole(uid, "admin", 0) || HasRole(uid, "super_moderator", 0)
 }
 
 // IsForumModerator 判断版块版主：优先读角色表，兼容历史 moderators 文本字段。

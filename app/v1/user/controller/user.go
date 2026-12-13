@@ -172,6 +172,7 @@ func profile(c *gin.Context) {
 	u["email"] = authmodel.Api_find(uid)["email"]
 	u["privacy"] = usermodel.GetPrivacy(uid)
 	u["is_admin"] = adminmodel.IsAdmin(uid)
+	u["is_super_admin"] = adminmodel.IsSuperAdmin(uid)
 	fids := forummodel.ModeratorForumIDs(uid)
 	u["is_super_moderator"] = forummodel.HasRole(uid, "super_moderator", 0)
 	u["is_moderator"] = len(fids) > 0

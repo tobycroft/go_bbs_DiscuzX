@@ -12,6 +12,7 @@ import (
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/TokenModel"
+	"main.go/config/app_conf"
 	"main.go/extend/AossCaptcha"
 	"main.go/tuuz/Calc"
 	"main.go/tuuz/Input"
@@ -99,9 +100,11 @@ func login(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := AossCaptcha.Check(c.PostForm("captcha_id"), c.PostForm("captcha_code")); err != nil {
-		RET.Fail(c, 400, nil, "验证码错误")
-		return
+	if !app_conf.TestMode {
+		if err := AossCaptcha.Check(c.PostForm("captcha_id"), c.PostForm("captcha_code")); err != nil {
+			RET.Fail(c, 400, nil, "验证码错误")
+			return
+		}
 	}
 	user := model.Api_find_by_username(strings.TrimSpace(username))
 	if user == nil {

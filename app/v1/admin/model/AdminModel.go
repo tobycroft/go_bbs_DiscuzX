@@ -23,15 +23,29 @@ func EnsureTables() {
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
 }
 
-// IsAdmin 超级管理员：环境变量初始化或角色表授予。
-func IsAdmin(uid int64) bool {
+// IsSuperAdmin 超级管理员：部署级 ADMIN_UIDS 或角色表 super_admin。
+// 超级管理员可设定普通管理员，并且是唯一能操作论坛开关的角色。
+func IsSuperAdmin(uid int64) bool {
 	if uid <= 0 {
 		return false
 	}
+	// 防止递归：IsAdmin 会调用 IsSuperAdmin，部署级管理员在此直接判定。
 	for _, id := range app_conf.AdminUIDS {
 		if id == uid {
 			return true
 		}
+	}
+	rows, err := CommonModel.RawQuery("SELECT uid FROM "+roleTable+" WHERE uid = ? AND role = 'super_admin' AND fid = 0", uid)
+	return err == nil && len(rows) > 0
+}
+
+// IsAdmin 管理员权限：超级管理员或角色表 admin，均可进入管理后台。
+func IsAdmin(uid int64) bool {
+	if uid <= 0 {
+		return false
+	}
+	if IsSuperAdmin(uid) {
+		return true
 	}
 	rows, err := CommonModel.RawQuery("SELECT uid FROM "+roleTable+" WHERE uid = ? AND role = 'admin' AND fid = 0", uid)
 	return err == nil && len(rows) > 0
