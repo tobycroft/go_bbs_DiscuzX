@@ -3,6 +3,7 @@ package v1
 import (
 	"github.com/gin-gonic/gin"
 	authcontroller "main.go/app/v1/auth/controller"
+	chatcontroller "main.go/app/v1/chat/controller"
 	forumcontroller "main.go/app/v1/forum/controller"
 	usercontroller "main.go/app/v1/user/controller"
 )
@@ -25,6 +26,9 @@ func V1Router(route *gin.RouterGroup) {
 
 	// 互动（登录态）
 	usercontroller.InteractController(route.Group("interact"))
+
+	// 聊天（登录态）
+	chatcontroller.ChatController(route.Group("chat"))
 
 	// 上传（登录态）
 	usercontroller.UploadController(route.Group("upload"))
