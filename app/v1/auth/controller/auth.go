@@ -8,9 +8,8 @@ import (
 	"main.go/app/v1/auth/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/TokenModel"
-	"main.go/tuuz/Base64"
+	"main.go/extend/AossCaptcha"
 	"main.go/tuuz/Calc"
-	"main.go/tuuz/Captcha"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
@@ -24,14 +23,17 @@ func AuthController(route *gin.RouterGroup) {
 	route.POST("/logout", logout)
 }
 
-// captcha 图形验证码：{captcha_id, image(base64)}
+// captcha AOSS 单字符逐帧 GIF 验证码：{captcha_id, image(data URI)}
 func captcha(c *gin.Context) {
-	img, ident := Captcha.AutoCreate()
-	ret := map[string]string{
-		"captcha_id": ident,
-		"image":      Base64.EncodePng(img),
+	ident, image, err := AossCaptcha.Create()
+	if err != nil {
+		RET.Fail(c, 500, nil, "验证码生成失败: "+err.Error())
+		return
 	}
-	RET.Success(c, 0, ret, nil)
+	RET.Success(c, 0, map[string]interface{}{
+		"captcha_id": ident,
+		"image":      image,
+	}, nil)
 }
 
 // register 注册
@@ -46,6 +48,10 @@ func register(c *gin.Context) {
 	}
 	ident := c.PostForm("captcha_id")
 	code := c.PostForm("captcha_code")
+	if err := AossCaptcha.Check(ident, code); err != nil {
+		RET.Fail(c, 400, nil, "验证码错误")
+		return
+	}
 
 	username = strings.TrimSpace(username)
 	if len(username) < 3 || len(username) > 20 {
@@ -54,10 +60,6 @@ func register(c *gin.Context) {
 	}
 	if len(password) < 6 {
 		RET.Fail(c, 400, nil, "密码至少 6 位")
-		return
-	}
-	if ident != "" && !Captcha.AutoVerify(ident, code) {
-		RET.Fail(c, 400, nil, "验证码错误")
 		return
 	}
 	if model.Api_find_by_username(username) != nil {
@@ -91,6 +93,10 @@ func login(c *gin.Context) {
 	}
 	password, ok := Input.Post("password", c, false)
 	if !ok {
+		return
+	}
+	if err := AossCaptcha.Check(c.PostForm("captcha_id"), c.PostForm("captcha_code")); err != nil {
+		RET.Fail(c, 400, nil, "验证码错误")
 		return
 	}
 	user := model.Api_find_by_username(strings.TrimSpace(username))
