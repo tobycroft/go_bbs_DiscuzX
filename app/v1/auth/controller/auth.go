@@ -1,12 +1,16 @@
 package controller
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
+	adminmodel "main.go/app/v1/admin/model"
 	"main.go/app/v1/auth/model"
 	"main.go/common/BaseController"
+	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/extend/AossCaptcha"
 	"main.go/tuuz/Calc"
@@ -115,6 +119,11 @@ func login(c *gin.Context) {
 		return
 	}
 	uid := user["uid"]
+	uidInt, _ := strconv.ParseInt(fmt.Sprint(uid), 10, 64)
+	if ForumStatus.Closed() && !adminmodel.IsAdmin(uidInt) {
+		RET.Fail(c, 403, nil, "论坛已关闭，仅管理员可登录")
+		return
+	}
 	model.Api_update_lastvisit(uid)
 	token := issueToken(uid)
 	RET.Success(c, 0, map[string]interface{}{

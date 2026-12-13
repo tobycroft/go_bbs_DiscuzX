@@ -24,6 +24,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
 		authed.GET("/site-settings", siteSettings)
 		authed.PUT("/site-settings", updateSiteSettings)
+		authed.GET("/forum-status", forumStatus)
+		authed.PUT("/forum-status", updateForumStatus)
 	}
 }
 
@@ -151,6 +153,42 @@ func updateSiteSettings(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")
+}
+
+// forumStatus 论坛开闭状态，供后台开关回显。
+func forumStatus(c *gin.Context) {
+	RET.Success(c, 0, map[string]interface{}{"closed": adminmodel.ForumClosed()}, nil)
+}
+
+func updateForumStatus(c *gin.Context) {
+	raw := adminParam(c, "closed")
+	if raw == "" {
+		var body map[string]interface{}
+		if err := c.ShouldBindJSON(&body); err == nil {
+			if v, ok := body["closed"]; ok && v != nil {
+				raw = fmt.Sprint(v)
+			}
+		}
+	}
+	if raw == "" {
+		RET.Fail(c, 400, nil, "closed 参数错误")
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		raw = "1"
+	case "0", "false", "no", "off":
+		raw = "0"
+	default:
+		RET.Fail(c, 400, nil, "closed 参数错误")
+		return
+	}
+	closed := raw == "1"
+	if !adminmodel.SetForumClosed(closed) {
+		RET.Fail(c, 500, nil, "论坛状态保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"closed": closed}, "论坛状态已更新")
 }
 
 func adminParam(c *gin.Context, key string) string {

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/config/app_conf"
 )
@@ -227,6 +228,16 @@ func UpdateDashboardSettings(values map[string]int) bool {
 		}
 	}
 	return true
+}
+
+// ForumClosed 论坛是否处于关闭维护状态。
+func ForumClosed() bool {
+	return ForumStatus.Closed()
+}
+
+// SetForumClosed 开启或关闭论坛。
+func SetForumClosed(closed bool) bool {
+	return ForumStatus.Set(closed) == nil
 }
 
 // SiteSettings 读取站点名称与 Logo 配置。

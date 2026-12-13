@@ -21,7 +21,7 @@ func OnRoute(router *gin.Engine) {
 	})
 	version1 := router.Group("/v1")
 	{
-		version1.Use(PerfMiddleware(), BaseController.JSONBodyToForm(), gin.Recovery())
+		version1.Use(PerfMiddleware(), BaseController.JSONBodyToForm(), gin.Recovery(), ForumGuard())
 		version1.Any("/", func(context *gin.Context) {
 			context.String(0, version1.BasePath())
 		})

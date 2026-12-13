@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"main.go/app/v1/forum/model"
+	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/tuuz/RET"
 )
@@ -59,9 +60,15 @@ func stats(c *gin.Context) {
 	RET.Success(c, 0, model.Api_stats(), nil)
 }
 
-// site 站点公开设置（名称与 Logo），供页头/页脚/标题展示。
+// site 站点公开设置（名称、Logo 与论坛开闭状态），供页头/页脚/标题展示。
 func site(c *gin.Context) {
-	RET.Success(c, 0, SystemParamModel.SiteSettings(), nil)
+	settings := SystemParamModel.SiteSettings()
+	closed := "0"
+	if ForumStatus.Closed() {
+		closed = "1"
+	}
+	settings["forum_closed"] = closed
+	RET.Success(c, 0, settings, nil)
 }
 
 func dashboard(c *gin.Context) {
