@@ -7,6 +7,7 @@ import (
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	usermodel "main.go/app/v1/user/model"
+	"main.go/common/BaseModel/TokenModel"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz"
 	"main.go/tuuz/RET"
@@ -18,6 +19,19 @@ func ThreadController(route *gin.RouterGroup) {
 	route.GET("/:tid", threadDetail)
 }
 
+// requestUID 仅当请求头中的 uid/token 通过校验时返回 UID，否则返回 0（视为匿名）。
+func requestUID(c *gin.Context) int64 {
+	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	if err != nil || uid <= 0 {
+		return 0
+	}
+	token := c.GetHeader("token")
+	if token == "" || len(TokenModel.Api_find(uid, token)) == 0 {
+		return 0
+	}
+	return uid
+}
+
 // threadPermission 查询当前用户对主题的操作权限（未登录返回全部 false）。
 func threadPermission(c *gin.Context) {
 	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
@@ -25,7 +39,7 @@ func threadPermission(c *gin.Context) {
 		RET.Fail(c, 400, nil, "tid 参数错误")
 		return
 	}
-	uid, _ := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	uid := requestUID(c)
 	canEdit := forummodel.CanEditThread(uid, tid)
 	RET.Success(c, 0, map[string]interface{}{
 		"can_edit":     canEdit,
@@ -56,7 +70,7 @@ func threadDetail(c *gin.Context) {
 	}
 
 	go forummodel.Api_incr_views(tid)
-	if viewUID, e := strconv.ParseInt(c.GetHeader("uid"), 10, 64); e == nil && viewUID > 0 {
+	if viewUID := requestUID(c); viewUID > 0 {
 		go usermodel.RecordHistory(viewUID, tid)
 	}
 

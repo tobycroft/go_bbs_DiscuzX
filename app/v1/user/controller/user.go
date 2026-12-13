@@ -171,6 +171,7 @@ func profile(c *gin.Context) {
 	u["readme"] = profV(authmodel.ProfileFind(uid), "bio")
 	u["email"] = authmodel.Api_find(uid)["email"]
 	u["privacy"] = usermodel.GetPrivacy(uid)
+	u["is_admin"] = adminmodel.IsAdmin(uid)
 	RET.Success(c, 0, u, nil)
 }
 

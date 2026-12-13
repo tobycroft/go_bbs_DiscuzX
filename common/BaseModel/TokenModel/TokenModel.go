@@ -23,6 +23,22 @@ func Api_delete(uid interface{}) bool {
 	}
 }
 
+// Api_delete_token 仅删除该 UID 下的指定 token，避免影响其他登录会话。
+func Api_delete_token(uid, token interface{}) bool {
+	db := tuuz.Db().Table(table)
+	where := map[string]interface{}{
+		"uid":   uid,
+		"token": token,
+	}
+	db.Where(where)
+	_, err := db.Delete()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return false
+	}
+	return true
+}
+
 func Api_delete_byType(uid, Type interface{}) bool {
 	db := tuuz.Db().Table(table)
 	where := map[string]interface{}{

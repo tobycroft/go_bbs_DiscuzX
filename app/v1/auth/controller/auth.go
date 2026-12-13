@@ -9,8 +9,8 @@ import (
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/tuuz/Base64"
-	"main.go/tuuz/Captcha"
 	"main.go/tuuz/Calc"
+	"main.go/tuuz/Captcha"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
@@ -123,13 +123,15 @@ func login(c *gin.Context) {
 	}, nil)
 }
 
-// logout 登出：删除当前 token
+// logout 登出：仅删除当前已验证的 token，避免他人凭 UID 强制下线。
 func logout(c *gin.Context) {
 	uid := c.GetHeader("uid")
 	token := c.GetHeader("token")
-	if uid != "" && token != "" {
-		TokenModel.Api_delete(uid)
+	if uid == "" || token == "" || len(TokenModel.Api_find(uid, token)) == 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return
 	}
+	TokenModel.Api_delete_token(uid, token)
 	RET.Success(c, 0, nil, "已退出")
 }
 

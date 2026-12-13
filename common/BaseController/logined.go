@@ -33,11 +33,11 @@ func LoginedController() gin.HandlerFunc {
 				return
 			}
 		}
-		if app_conf.TestMode {
-			if debug == app_conf.Debug {
-				c.Next()
-				return
-			}
+		// 调试旁路必须同时满足：TestMode 开启、配置了非空调试密钥、且请求携带相同密钥。
+		// 否则空 debug 头会等于默认空密钥，导致任意 uid/token 都能通过鉴权。
+		if app_conf.TestMode && app_conf.Debug != "" && debug == app_conf.Debug {
+			c.Next()
+			return
 		}
 		if len(TokenModel.Api_find(uid, token)) > 0 {
 			c.Next()
@@ -86,8 +86,8 @@ func LoginWSController() gin.HandlerFunc {
 			return
 		}
 		debug, ok := c.GetPostForm("debug")
-		if ok {
-			if debug == app_conf.Debug && app_conf.TestMode {
+		if ok && app_conf.Debug != "" && app_conf.TestMode {
+			if debug == app_conf.Debug {
 				c.Next()
 				return
 			}

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/config/app_conf"
 )
 
 const roleTable = "bbs_user_role"
@@ -31,7 +32,16 @@ func HasRole(uid int64, role string, fid int64) bool {
 }
 
 // IsAdminOrSuperModerator 管理员或超级版主可管理所有版面。
+// 与 adminmodel.IsAdmin 保持一致：部署级 ADMIN_UIDS 与角色表管理员都算管理员。
 func IsAdminOrSuperModerator(uid int64) bool {
+	if uid <= 0 {
+		return false
+	}
+	for _, id := range app_conf.AdminUIDS {
+		if id == uid {
+			return true
+		}
+	}
 	return HasRole(uid, "admin", 0) || HasRole(uid, "super_moderator", 0)
 }
 

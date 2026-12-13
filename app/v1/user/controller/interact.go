@@ -211,7 +211,8 @@ func friendAccept(c *gin.Context) {
 		return
 	}
 	fromUID, _ := toInt64E(apply[0]["uid"])
-	if apply[0]["to_uid"] != uid {
+	toUID, ok := toInt64E(apply[0]["to_uid"])
+	if !ok || toUID != uid {
 		RET.Fail(c, 403, nil, "无权处理该申请")
 		return
 	}
@@ -249,12 +250,14 @@ func friendRemove(c *gin.Context) {
 		RET.Fail(c, 400, nil, "uid 参数错误")
 		return
 	}
-	_, err = CommonModel.RawExec("DELETE FROM bbs_friend WHERE (uid = ? AND friend_uid = ?) OR (uid = ? AND friend_uid = ?)", uid, toUID, toUID, uid)
+	affected, err := CommonModel.RawExec("DELETE FROM bbs_friend WHERE (uid = ? AND friend_uid = ?) OR (uid = ? AND friend_uid = ?)", uid, toUID, toUID, uid)
 	if err != nil {
 		RET.Fail(c, 500, nil, "操作失败")
 		return
 	}
-	_, _ = CommonModel.RawExec("UPDATE bbs_member_count SET friends = GREATEST(friends - 1, 0) WHERE uid = ? OR uid = ?", uid, toUID)
+	if affected > 0 {
+		_, _ = CommonModel.RawExec("UPDATE bbs_member_count SET friends = GREATEST(friends - 1, 0) WHERE uid = ? OR uid = ?", uid, toUID)
+	}
 	RET.Success(c, 0, nil, "已移除好友")
 }
 
