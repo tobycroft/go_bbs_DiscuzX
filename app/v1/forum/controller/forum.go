@@ -14,6 +14,10 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/stats", stats)
 	route.GET("/site", site)
 	route.GET("/dashboard", dashboard)
+	route.GET("/dashboard/threads", dashboardThreads)
+	route.GET("/dashboard/replies", dashboardReplies)
+	route.GET("/dashboard/hot", dashboardHot)
+	route.GET("/dashboard/images", dashboardImages)
 	route.GET("/:fid", detail)
 	route.GET("/:fid/threads", threads)
 }
@@ -62,6 +66,23 @@ func site(c *gin.Context) {
 
 func dashboard(c *gin.Context) {
 	RET.Success(c, 0, model.Api_dashboard(), nil)
+}
+
+// 看板四个独立接口：各自只执行对应查询，便于并行加载与单独缓存。
+func dashboardThreads(c *gin.Context) {
+	RET.Success(c, 0, model.Api_dashboard_threads(), nil)
+}
+
+func dashboardReplies(c *gin.Context) {
+	RET.Success(c, 0, model.Api_dashboard_replies(), nil)
+}
+
+func dashboardHot(c *gin.Context) {
+	RET.Success(c, 0, model.Api_dashboard_hot(), nil)
+}
+
+func dashboardImages(c *gin.Context) {
+	RET.Success(c, 0, model.Api_dashboard_images(), nil)
 }
 
 func detail(c *gin.Context) {

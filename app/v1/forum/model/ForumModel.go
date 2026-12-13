@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -211,65 +212,83 @@ func Api_search_by_forum(fid interface{}, keyword string, beforeTid int64, limit
 	return rows
 }
 
-// Api_dashboard 首页看板：最新主题 / 最新回复 / 热门主题 / 最新图片。
-// 四类数量均由 system_param 独立配置（1~50，默认 12）；图片仍只签 AOSS /file/ 临时地址。
+// dashboardCount 读取单项看板数量配置（1~50，默认 12）。
+func dashboardCount(key string) int {
+	v := SystemParamModel.Api_find_val(key)
+	if v == nil {
+		return 12
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(v)))
+	if err != nil || n < 1 || n > 50 {
+		return 12
+	}
+	return n
+}
+
+// Api_dashboard_threads 最新主题：tid 倒序（主键），排除隐藏主题。
+func Api_dashboard_threads() []map[string]interface{} {
+	count := dashboardCount(SystemParamModel.DashboardKeyThreads)
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0 ORDER BY tid DESC LIMIT " + strconv.Itoa(count))
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// Api_dashboard_replies 最新回复：按 lastpost 倒序，取真正有回复的主题。
+func Api_dashboard_replies() []map[string]interface{} {
+	count := dashboardCount(SystemParamModel.DashboardKeyReplies)
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0 ORDER BY lastpost DESC LIMIT " + strconv.Itoa(count))
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// Api_dashboard_hot 热门主题：近 7 天按浏览量 + 点赞排序。
+func Api_dashboard_hot() []map[string]interface{} {
+	count := dashboardCount(SystemParamModel.DashboardKeyHot)
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, views, likes, replies, author_name FROM bbs_thread WHERE dateline >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND displayorder >= 0 ORDER BY (views + likes * 10) DESC LIMIT " + strconv.Itoa(count))
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	return rows
+}
+
+// Api_dashboard_images 最新图片：正文含 aoss:// 引用的主题，提取首个 md5 签临时地址。
+func Api_dashboard_images() []map[string]interface{} {
+	count := dashboardCount(SystemParamModel.DashboardKeyImage)
+	images := make([]map[string]interface{}, 0, count)
+	rows, err := CommonModel.RawQuery("SELECT t.tid, t.fid, t.title, f.content_html FROM bbs_thread t JOIN bbs_threadfield f ON f.tid = t.tid WHERE t.displayorder >= 0 AND f.content_html LIKE '%aoss://%' ORDER BY t.tid DESC LIMIT " + strconv.Itoa(count*4))
+	if err != nil {
+		return images
+	}
+	for _, r := range rows {
+		html, _ := r["content_html"].(string)
+		bucket, hash := AossTempUrl.FirstRef(html)
+		url := AossTempUrl.GetWithBucket(hash, bucket)
+		if url == "" {
+			continue // 只输出临时地址，签不到就跳过该图
+		}
+		images = append(images, map[string]interface{}{
+			"tid":   r["tid"],
+			"fid":   r["fid"],
+			"title": r["title"],
+			"url":   url,
+		})
+		if len(images) >= count {
+			break
+		}
+	}
+	return images
+}
+
+// Api_dashboard 聚合接口（兼容旧客户端）：内部复用四个独立函数。
 func Api_dashboard() map[string]interface{} {
-	ret := map[string]interface{}{
-		"latest_threads": []map[string]interface{}{},
-		"latest_replies": []map[string]interface{}{},
-		"hot_topics":     []map[string]interface{}{},
-		"latest_images":  []map[string]interface{}{},
+	return map[string]interface{}{
+		"latest_threads": Api_dashboard_threads(),
+		"latest_replies": Api_dashboard_replies(),
+		"hot_topics":     Api_dashboard_hot(),
+		"latest_images":  Api_dashboard_images(),
 	}
-
-	kv := SystemParamModel.Api_KV()
-	countOf := func(key string) int {
-		n, err := strconv.Atoi(strings.TrimSpace(kv[key]))
-		if err != nil || n < 1 || n > 50 {
-			return 12
-		}
-		return n
-	}
-	threadCount := countOf(SystemParamModel.DashboardKeyThreads)
-	replyCount := countOf(SystemParamModel.DashboardKeyReplies)
-	hotCount := countOf(SystemParamModel.DashboardKeyHot)
-	imageCount := countOf(SystemParamModel.DashboardKeyImage)
-
-	// 最新主题：tid 倒序（主键），排除隐藏主题。
-	if rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0 ORDER BY tid DESC LIMIT " + strconv.Itoa(threadCount)); err == nil {
-		ret["latest_threads"] = rows
-	}
-
-	// 最新回复：按 lastpost 倒序（topic 表冗余的最后回复时间），取真正有回复的主题。
-	if rows, err := CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0 ORDER BY lastpost DESC LIMIT " + strconv.Itoa(replyCount)); err == nil {
-		ret["latest_replies"] = rows
-	}
-
-	// 热门主题：近 7 天按浏览量 + 点赞排序。
-	if rows, err := CommonModel.RawQuery("SELECT tid, fid, title, views, likes, replies, author_name FROM bbs_thread WHERE dateline >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND displayorder >= 0 ORDER BY (views + likes * 10) DESC LIMIT " + strconv.Itoa(hotCount)); err == nil {
-		ret["hot_topics"] = rows
-	}
-
-	// 最新图片：按主题主键倒序取正文含 aoss:// 引用的，提取首个 md5 签临时地址。
-	images := make([]map[string]interface{}, 0, imageCount)
-	if rows, err := CommonModel.RawQuery("SELECT t.tid, t.fid, t.title, f.content_html FROM bbs_thread t JOIN bbs_threadfield f ON f.tid = t.tid WHERE t.displayorder >= 0 AND f.content_html LIKE '%aoss://%' ORDER BY t.tid DESC LIMIT " + strconv.Itoa(imageCount*4)); err == nil {
-		for _, r := range rows {
-			html, _ := r["content_html"].(string)
-			bucket, hash := AossTempUrl.FirstRef(html)
-			url := AossTempUrl.GetWithBucket(hash, bucket)
-			if url == "" {
-				continue // 只输出临时地址，签不到就跳过该图
-			}
-			images = append(images, map[string]interface{}{
-				"tid":   r["tid"],
-				"fid":   r["fid"],
-				"title": r["title"],
-				"url":   url,
-			})
-			if len(images) >= imageCount {
-				break
-			}
-		}
-	}
-	ret["latest_images"] = images
-	return ret
 }
