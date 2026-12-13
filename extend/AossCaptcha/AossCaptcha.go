@@ -14,10 +14,11 @@ import (
 	"main.go/config/app_conf"
 )
 
-// AOSS V3 静态 4 位数字验证码：答案只保存在 AOSS 服务端，本服务只持有 ident。
+// AOSS V3 逐帧单字符 GIF 验证码：答案只保存在 AOSS 服务端，本服务只持有 ident。
 const (
 	captchaExpire = 300
 	captchaLength = 4
+	captchaDelay  = 1200
 
 	// SDK 未导出 baseUrl，这里与 AossGoSdk v1.34.1 的默认值保持一致。
 	verifyURL = "https://upload.tuuz.cc:433/v3/captcha/verify"
@@ -31,18 +32,17 @@ func client() (*AossGoSdk.V3Captcha, error) {
 	return AossGoSdk.NewV3Captcha(secret, ""), nil
 }
 
-// Create 创建一张静态 4 位数字验证码，返回业务侧唯一 ident 与可直接用于 img src 的 data URI。
+// Create 创建一张逐帧单字符 GIF（共 4 帧，每帧 1 个字符），返回业务侧唯一 ident 与可直接用于 img src 的 data URI。
 func Create() (ident, image string, err error) {
 	c, err := client()
 	if err != nil {
 		return "", "", err
 	}
 	ident = Calc.GenerateToken()
-	data, err := c.Number(ident, AossGoSdk.V3CaptchaOptions{
-		Config: AossGoSdk.V3CaptchaConfig{
-			Length: captchaLength,
-			Expire: captchaExpire,
-		},
+	data, err := c.GifCharacter(ident, AossGoSdk.V3CaptchaOptions{
+		Config:   AossGoSdk.V3CaptchaConfig{Length: captchaLength, Expire: captchaExpire},
+		CodeType: "number",
+		DelayMS:  captchaDelay,
 	})
 	if err != nil {
 		return "", "", err
