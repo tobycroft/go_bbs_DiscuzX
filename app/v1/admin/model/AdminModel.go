@@ -63,7 +63,7 @@ func ValidRole(role string) bool {
 }
 
 // ListUsers 用户列表，beforeUID=0 表示第一页。
-func ListUsers(keyword string, beforeUID, limit int64) []map[string]interface{} {
+func ListUsers(keyword, beforeRegdate string, beforeUID, limit int64) []map[string]interface{} {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
@@ -74,12 +74,12 @@ func ListUsers(keyword string, beforeUID, limit int64) []map[string]interface{} 
 		kw := "%" + keyword + "%"
 		args = append(args, kw, kw)
 	}
-	if beforeUID > 0 {
-		where += " AND m.uid < ?"
-		args = append(args, beforeUID)
+	if beforeUID > 0 && strings.TrimSpace(beforeRegdate) != "" {
+		where += " AND (m.regdate < ? OR (m.regdate = ? AND m.uid < ?))"
+		args = append(args, beforeRegdate, beforeRegdate, beforeUID)
 	}
 	args = append(args, limit)
-	rows, err := CommonModel.RawQuery("SELECT m.uid, m.username, m.email, m.group_name, m.credits, m.status, m.regdate, m.lastvisit, COALESCE(ul.level, LEAST(m.credits DIV 100 + 1, 6)) AS level FROM bbs_member m LEFT JOIN bbs_user_level ul ON ul.uid = m.uid WHERE "+where+" ORDER BY m.uid DESC LIMIT ?", args...)
+	rows, err := CommonModel.RawQuery("SELECT m.uid, m.username, m.email, m.group_name, m.credits, m.status, m.regdate, m.lastvisit, COALESCE(ul.level, LEAST(m.credits DIV 100 + 1, 6)) AS level FROM bbs_member m LEFT JOIN bbs_user_level ul ON ul.uid = m.uid WHERE "+where+" ORDER BY m.regdate DESC, m.uid DESC LIMIT ?", args...)
 	if err != nil {
 		return []map[string]interface{}{}
 	}
