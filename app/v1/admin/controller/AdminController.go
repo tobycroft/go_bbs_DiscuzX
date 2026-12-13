@@ -34,11 +34,6 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/forum-levels", updateForumLevels)
 		authed.GET("/forum-tree", adminForumTree)
 		authed.PUT("/forum-tree", updateForumTree)
-		authed.GET("/forum-audit", forumAuditList)
-		authed.PUT("/forum-audit", updateForumAudit)
-		authed.GET("/threads", adminThreads)
-		authed.PUT("/threads/:tid/audit", auditThread)
-		authed.PUT("/threads/:tid/read-level", setThreadReadLevel)
 	}
 }
 
@@ -297,50 +292,6 @@ func updateForumTree(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"list": forummodel.AdminForumTree()}, "板块层级已保存")
-}
-
-func forumAuditList(c *gin.Context) {
-	RET.Success(c, 0, map[string]interface{}{"list": forummodel.ForumAuditList()}, nil)
-}
-
-func updateForumAudit(c *gin.Context) {
-	fid := adminInt(c, nil, "fid")
-	enabled := strings.EqualFold(strings.TrimSpace(adminParam(c, "audit_new_threads")), "true") || adminInt(c, nil, "audit_new_threads") == 1
-	if fid <= 0 || forummodel.SetForumAudit(fid, enabled) != nil {
-		RET.Fail(c, 400, nil, "参数错误")
-		return
-	}
-	RET.Success(c, 0, map[string]interface{}{"fid": fid, "audit_new_threads": enabled}, "审核设置已保存")
-}
-
-func adminThreads(c *gin.Context) {
-	status, _ := strconv.ParseInt(c.Query("status"), 10, 64)
-	if status == 0 && c.Query("status") == "" {
-		status = -1
-	}
-	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
-	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 64)
-	RET.Success(c, 0, map[string]interface{}{"list": forummodel.AdminThreadList(status, beforeTid, limit)}, nil)
-}
-
-func auditThread(c *gin.Context) {
-	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
-	status := adminInt(c, nil, "status")
-	if err != nil || tid <= 0 || !forummodel.SetThreadAudit(tid, status) {
-		RET.Fail(c, 400, nil, "审核参数错误")
-		return
-	}
-	RET.Success(c, 0, map[string]interface{}{"tid": tid, "status": status}, "审核状态已保存")
-}
-
-func setThreadReadLevel(c *gin.Context) {
-	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
-	level := adminInt(c, nil, "read_level")
-	if err != nil || tid <= 0 || !forummodel.SetThreadReadLevel(tid, level) {
-		RET.Fail(c, 400, nil, "阅读等级必须是 0 到 6 之间的整数")
-		return
-	}
-	RET.Success(c, 0, map[string]interface{}{"tid": tid, "read_level": level}, "阅读等级已保存")
 }
 
 func adminInt(c *gin.Context, body map[string]interface{}, key string) int64 {

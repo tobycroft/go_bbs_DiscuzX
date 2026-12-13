@@ -213,13 +213,26 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 	return tid, nil
 }
 
-// AdminThreadList 后台帖子审核列表。status: -1 全部，0 待审核，1 已通过，2 已拒绝。
-func AdminThreadList(status, beforeTid, limit int64) []map[string]interface{} {
+// ModerationThreadList 内容管理帖子列表：管理员与超级版主看全部，版主只看自己版块。
+func ModerationThreadList(uid, status, beforeTid, limit int64) []map[string]interface{} {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
-	sql := "SELECT tid, fid, title, author_uid, author_name, read_level, audit_status, dateline FROM " + threadTable + " WHERE 1=1"
 	args := []interface{}{}
+	where := "1 = 1"
+	if !IsAdminOrSuperModerator(uid) {
+		fids := ModeratorForumIDs(uid)
+		if len(fids) == 0 {
+			return []map[string]interface{}{}
+		}
+		parts := make([]string, 0, len(fids))
+		for _, fid := range fids {
+			parts = append(parts, "?")
+			args = append(args, fid)
+		}
+		where += " AND fid IN (" + strings.Join(parts, ",") + ")"
+	}
+	sql := "SELECT tid, fid, title, author_uid, author_name, read_level, audit_status, dateline FROM " + threadTable + " WHERE " + where
 	if status >= 0 && status <= 2 {
 		sql += " AND audit_status = ?"
 		args = append(args, status)

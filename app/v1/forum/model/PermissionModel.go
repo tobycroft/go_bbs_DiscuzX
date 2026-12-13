@@ -151,6 +151,19 @@ func CanModerateForum(uid, fid int64) bool {
 	return IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)
 }
 
+// CanModerateThread 是否可管理指定主题的内容审核。
+func CanModerateThread(uid, tid int64) bool {
+	if uid <= 0 || tid <= 0 {
+		return false
+	}
+	rows, err := CommonModel.RawQuery("SELECT fid FROM bbs_thread WHERE tid = ?", tid)
+	if err != nil || len(rows) == 0 {
+		return false
+	}
+	fid, ok := toInt64(rows[0]["fid"])
+	return ok && CanModerateForum(uid, fid)
+}
+
 // CanViewThread 主题审核状态是否可见：待审核/拒绝仅作者和管理员可见。
 func CanViewThread(uid int64, thread map[string]interface{}) bool {
 	if thread == nil {

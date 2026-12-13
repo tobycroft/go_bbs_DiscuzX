@@ -23,6 +23,11 @@ func ModerationController(route *gin.RouterGroup) {
 	route.GET("/scope", moderationScope)
 	route.GET("/reports", reports)
 	route.PUT("/reports/:id/handle", handleReport)
+	route.GET("/forum-audit", moderationForumAudit)
+	route.PUT("/forum-audit", moderationUpdateForumAudit)
+	route.GET("/threads", moderationThreads)
+	route.PUT("/threads/:tid/audit", moderationAuditThread)
+	route.PUT("/threads/:tid/read-level", moderationSetThreadReadLevel)
 }
 
 func moderationOnly(c *gin.Context) {
@@ -94,4 +99,118 @@ func handleReport(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"id": id, "status": status}, "举报已处理")
+}
+
+// moderationManagedFIDs 返回可管理版块集合，nil 表示全站。
+func moderationManagedFIDs(uid int64) map[int64]bool {
+	if forummodel.IsAdminOrSuperModerator(uid) {
+		return nil
+	}
+	out := map[int64]bool{}
+	for _, fid := range forummodel.ModeratorForumIDs(uid) {
+		out[fid] = true
+	}
+	return out
+}
+
+// moderationBody 只解析一次 JSON 主体，供多个参数读取复用。
+func moderationBody(c *gin.Context) map[string]interface{} {
+	body := map[string]interface{}{}
+	_ = c.ShouldBindJSON(&body)
+	return body
+}
+
+func moderationValue(c *gin.Context, body map[string]interface{}, key string) string {
+	raw := strings.TrimSpace(c.PostForm(key))
+	if raw == "" {
+		raw = strings.TrimSpace(c.Query(key))
+	}
+	if raw == "" {
+		if v, ok := body[key]; ok && v != nil {
+			raw = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	return raw
+}
+
+// moderationForumAudit 内容管理中的版块新帖审核开关，按管理范围返回。
+func moderationForumAudit(c *gin.Context) {
+	uid := BaseController.CurrentUID(c)
+	allowed := moderationManagedFIDs(uid)
+	rows := forummodel.ForumAuditList()
+	out := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		fid, ok := forummodel.ToInt64Export(row["fid"])
+		if !ok || (allowed != nil && !allowed[fid]) {
+			continue
+		}
+		out = append(out, row)
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": out}, nil)
+}
+
+func moderationUpdateForumAudit(c *gin.Context) {
+	uid := BaseController.CurrentUID(c)
+	body := moderationBody(c)
+	fid, _ := strconv.ParseInt(moderationValue(c, body, "fid"), 10, 64)
+	raw := moderationValue(c, body, "audit_new_threads")
+	enabled := strings.EqualFold(raw, "true") || raw == "1"
+	if fid <= 0 || !forummodel.CanModerateForum(uid, fid) {
+		RET.Fail(c, 403, nil, "无权设置该版块审核")
+		return
+	}
+	if forummodel.SetForumAudit(fid, enabled) != nil {
+		RET.Fail(c, 400, nil, "审核设置保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"fid": fid, "audit_new_threads": enabled}, "审核设置已保存")
+}
+
+// moderationThreads 内容管理中的帖子列表，仅返回当前用户有权管理的版块。
+func moderationThreads(c *gin.Context) {
+	uid := BaseController.CurrentUID(c)
+	status, _ := strconv.ParseInt(c.Query("status"), 10, 64)
+	if c.Query("status") == "" {
+		status = -1
+	}
+	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
+	limit, _ := strconv.ParseInt(c.Query("limit"), 10, 64)
+	rows := forummodel.ModerationThreadList(uid, status, beforeTid, limit)
+	for _, row := range rows {
+		fid, _ := forummodel.ToInt64Export(row["fid"])
+		row["forum_name"] = forummodel.ReportForumName(fid)
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+func moderationAuditThread(c *gin.Context) {
+	uid := BaseController.CurrentUID(c)
+	body := moderationBody(c)
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	status, _ := strconv.ParseInt(moderationValue(c, body, "status"), 10, 64)
+	if err != nil || tid <= 0 || status < 0 || status > 2 || !forummodel.CanModerateThread(uid, tid) {
+		RET.Fail(c, 400, nil, "审核参数错误")
+		return
+	}
+	if !forummodel.SetThreadAudit(tid, status) {
+		RET.Fail(c, 400, nil, "审核状态保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid, "status": status}, "审核状态已保存")
+}
+
+func moderationSetThreadReadLevel(c *gin.Context) {
+	uid := BaseController.CurrentUID(c)
+	body := moderationBody(c)
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	level, _ := strconv.ParseInt(moderationValue(c, body, "read_level"), 10, 64)
+	if err != nil || tid <= 0 || level < 0 || level > 6 || !forummodel.CanModerateThread(uid, tid) {
+		RET.Fail(c, 400, nil, "阅读等级必须是 0 到 6 之间的整数")
+		return
+	}
+	if !forummodel.SetThreadReadLevel(tid, level) {
+		RET.Fail(c, 400, nil, "阅读等级保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid, "read_level": level}, "阅读等级已保存")
 }
