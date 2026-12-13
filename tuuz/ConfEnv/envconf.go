@@ -81,6 +81,9 @@ func load_dotenv(path string) {
 	if err != nil {
 		return
 	}
+	// 先汇总成 map，重复 key 取最后一个（标准 dotenv 行为），再写入环境；
+	// 真实环境变量仍优先，避免重复配置时前面的旧值意外生效。
+	vals := map[string]string{}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -93,7 +96,12 @@ func load_dotenv(path string) {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.Trim(strings.TrimSpace(value), `"'`)
-		if key != "" && os.Getenv(key) == "" {
+		if key != "" {
+			vals[key] = value
+		}
+	}
+	for key, value := range vals {
+		if os.Getenv(key) == "" {
 			_ = os.Setenv(key, value)
 		}
 	}

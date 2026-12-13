@@ -5,6 +5,8 @@ import ConfEnv "main.go/tuuz/ConfEnv"
 // AOSS V3 凭证（.env 的 AOSS_SECRET），用于：
 // 1. 编辑器/头像图片上传（NewV3File）
 // 2. 图片展示临时地址签发（GetTempUrl）
+// 必须与采集端 craw_stb 的 conf.ini [crawler] aoss_secret 共用同一把凭证：
+// 历史图片由 craw_stb 上传，换凭证会签不出 /file/ 临时地址（.env.example 已注明）。
 var AossSecret = ConfEnv.Or("", "AOSS_SECRET")
 
 // 图片所在 bucket（迁移数据在 stb_forum，头像在 stb_avatar；新上传默认 stb_forum）
