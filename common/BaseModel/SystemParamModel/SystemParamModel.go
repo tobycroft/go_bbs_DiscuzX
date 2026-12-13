@@ -1,6 +1,7 @@
 package SystemParamModel
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/tobycroft/gorose-pro"
@@ -102,4 +103,33 @@ func Api_set_val(key string, val string) error {
 		key, val,
 	)
 	return err
+}
+
+// 采集器配置键：令牌只存 DB，不回显明文；enabled=0 时 ingest 直接拒绝。
+const (
+	CollectorKeyToken   = "collector_token"
+	CollectorKeyEnabled = "collector_enabled"
+)
+
+func stringValue(v interface{}) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(x)
+	default:
+		return strings.TrimSpace(fmt.Sprint(x))
+	}
+}
+
+// CollectorToken 返回后台配置的采集器令牌；为空时由调用方回退部署级配置。
+func CollectorToken() string {
+	return stringValue(Api_find_val(CollectorKeyToken))
+}
+
+// CollectorEnabled 返回采集器写入是否启用，缺省视为启用，兼容旧部署。
+func CollectorEnabled() bool {
+	v := stringValue(Api_find_val(CollectorKeyEnabled))
+	// 未配置时保持旧行为：只要令牌有效就允许写入。
+	return v == "" || (v != "0" && !strings.EqualFold(v, "false"))
 }

@@ -28,6 +28,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
 		authed.GET("/site-settings", siteSettings)
 		authed.PUT("/site-settings", updateSiteSettings)
+		authed.GET("/collector-settings", collectorSettings)
+		authed.PUT("/collector-settings", updateCollectorSettings)
 		authed.GET("/forum-status", forumStatus)
 		authed.PUT("/forum-status", superAdminOnly, updateForumStatus)
 		authed.GET("/forum-levels", forumLevels)
@@ -168,6 +170,25 @@ func updateDashboardSettings(c *gin.Context) {
 
 func siteSettings(c *gin.Context) {
 	RET.Success(c, 0, adminmodel.SiteSettings(), nil)
+}
+
+func collectorSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.CollectorSettings(), nil)
+}
+
+func updateCollectorSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	token := adminBodyValue(c, body, "token")
+	clearToken := adminBodyBool(adminBodyValue(c, body, "clear_token"), false)
+	enabled := adminBodyBool(adminBodyValue(c, body, "enabled"), adminmodel.CollectorSettings()["enabled"].(bool))
+	if !adminmodel.UpdateCollectorSettings(token, clearToken, enabled) {
+		RET.Fail(c, 400, nil, "采集器参数错误：令牌需 8~128 字符")
+		return
+	}
+	RET.Success(c, 0, adminmodel.CollectorSettings(), "采集器配置已保存")
 }
 
 func updateSiteSettings(c *gin.Context) {
@@ -362,6 +383,21 @@ func adminParam(c *gin.Context, key string) string {
 		return v
 	}
 	return c.Query(key)
+}
+
+func adminBodyValue(c *gin.Context, body map[string]interface{}, key string) string {
+	if v, ok := body[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	return adminParam(c, key)
+}
+
+func adminBodyBool(raw string, fallback bool) bool {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	return raw == "1" || strings.EqualFold(raw, "true") || strings.EqualFold(raw, "on")
 }
 
 func limitOr(limit, fallback int64) int64 {

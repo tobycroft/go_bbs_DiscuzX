@@ -133,9 +133,13 @@ func moderationValue(c *gin.Context, body map[string]interface{}, key string) st
 	return raw
 }
 
-// moderationForumAudit 内容管理中的版块新帖审核开关，按管理范围返回。
+// moderationForumAudit 新帖审核开关仅管理员可查看/设置；版主与超级版主不能切换。
 func moderationForumAudit(c *gin.Context) {
 	uid := BaseController.CurrentUID(c)
+	if !adminmodel.IsAdmin(uid) {
+		RET.Success(c, 0, map[string]interface{}{"list": []map[string]interface{}{}}, nil)
+		return
+	}
 	allowed := moderationManagedFIDs(uid)
 	rows := forummodel.ForumAuditList()
 	out := make([]map[string]interface{}, 0, len(rows))
@@ -155,8 +159,8 @@ func moderationUpdateForumAudit(c *gin.Context) {
 	fid, _ := strconv.ParseInt(moderationValue(c, body, "fid"), 10, 64)
 	raw := moderationValue(c, body, "audit_new_threads")
 	enabled := strings.EqualFold(raw, "true") || raw == "1"
-	if fid <= 0 || !forummodel.CanModerateForum(uid, fid) {
-		RET.Fail(c, 403, nil, "无权设置该版块审核")
+	if fid <= 0 || !adminmodel.IsAdmin(uid) || !forummodel.CanModerateForum(uid, fid) {
+		RET.Fail(c, 403, nil, "仅管理员可以设置新帖审核")
 		return
 	}
 	if forummodel.SetForumAudit(fid, enabled) != nil {

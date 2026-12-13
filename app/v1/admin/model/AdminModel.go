@@ -343,3 +343,36 @@ func UpdateSiteSettings(name, logo, logoHash, footer string) bool {
 	}
 	return true
 }
+
+// CollectorSettings 返回采集器配置；令牌不回传明文，只告诉后台是否已配置。
+func CollectorSettings() map[string]interface{} {
+	kv := SystemParamModel.Api_KV()
+	configured := strings.TrimSpace(kv[SystemParamModel.CollectorKeyToken]) != "" ||
+		strings.TrimSpace(app_conf.CollectorToken) != ""
+	return map[string]interface{}{
+		"token_configured": configured,
+		"enabled":          SystemParamModel.CollectorEnabled(),
+	}
+}
+
+// UpdateCollectorSettings 更新采集器开关与令牌。token 留空表示保持原令牌，
+// clearToken=true 时清空后台令牌（随后回退到部署级配置，若也没有则拒绝写入）。
+func UpdateCollectorSettings(token string, clearToken, enabled bool) bool {
+	if clearToken {
+		if err := SystemParamModel.Api_set_val(SystemParamModel.CollectorKeyToken, ""); err != nil {
+			return false
+		}
+	} else if token = strings.TrimSpace(token); token != "" {
+		if len(token) < 8 || len(token) > 128 {
+			return false
+		}
+		if err := SystemParamModel.Api_set_val(SystemParamModel.CollectorKeyToken, token); err != nil {
+			return false
+		}
+	}
+	value := "0"
+	if enabled {
+		value = "1"
+	}
+	return SystemParamModel.Api_set_val(SystemParamModel.CollectorKeyEnabled, value) == nil
+}
