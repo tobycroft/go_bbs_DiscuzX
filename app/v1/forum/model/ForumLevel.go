@@ -14,6 +14,7 @@ import (
 // 版块看帖/发帖/回帖等级门槛存在 system_param，避免改动历史 bbs_forum 表结构。
 const (
 	viewLevelKey  = "forum_view_level_%d"
+	viewScopeKey  = "forum_view_scope_%d"
 	postLevelKey  = "forum_post_level_%d"
 	replyLevelKey = "forum_reply_level_%d"
 	auditLevelKey = "forum_audit_new_threads_%d"
@@ -55,6 +56,29 @@ func levelOf(kv map[string]string, key string) int {
 		return MaxForumLevel
 	}
 	return n
+}
+
+// ForumViewScope 返回版块可见范围：0 游客可见，1 登录用户可见，2 LV1+ 可见（默认 0）。
+func ForumViewScope(fid int64) int {
+	n, err := strconv.Atoi(strings.TrimSpace(levelKV()[fmt.Sprintf(viewScopeKey, fid)]))
+	if err != nil || n < 0 || n > 2 {
+		return 0
+	}
+	return n
+}
+
+// SetForumViewScope 写入版块可见范围。
+func SetForumViewScope(fid int64, scope int64) error {
+	if scope < 0 || scope > 2 {
+		scope = 0
+	}
+	if err := SystemParamModel.Api_set_val(fmt.Sprintf(viewScopeKey, fid), strconv.FormatInt(scope, 10)); err != nil {
+		return err
+	}
+	levelCache.Lock()
+	levelCache.kv = nil
+	levelCache.Unlock()
+	return nil
 }
 
 // ForumLevels 返回版块所需的看帖、发帖与回帖等级（默认 1 级）。
@@ -101,6 +125,7 @@ func ForumLevelList() []map[string]interface{} {
 		view, post, reply := ForumLevels(fid)
 		out = append(out, map[string]interface{}{
 			"fid": fid, "name": row["name"],
+			"view_scope": ForumViewScope(fid),
 			"view_level": view, "post_level": post, "reply_level": reply,
 		})
 	}
@@ -172,10 +197,18 @@ func ForumAuditList() []map[string]interface{} {
 // ForumAccessLevel 检查版块访问门槛，返回要求等级与是否允许。
 func ForumAccessLevel(uid, fid int64) (int, bool) {
 	required, _, _ := ForumLevels(fid)
-	if required <= 1 {
+	scope := ForumViewScope(fid)
+	if uid > 0 && (IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)) {
 		return required, true
 	}
-	if uid > 0 && (IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)) {
+	if scope >= 2 {
+		if uid <= 0 || UserLevel(uid) < 1 {
+			return 1, false
+		}
+	} else if scope == 1 && uid <= 0 {
+		return required, false
+	}
+	if required <= 1 {
 		return required, true
 	}
 	return required, uid > 0 && UserLevel(uid) >= int64(required)

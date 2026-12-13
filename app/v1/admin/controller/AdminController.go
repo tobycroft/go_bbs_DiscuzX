@@ -249,7 +249,8 @@ func updateForumLevels(c *gin.Context) {
 	view := adminInt(c, body, "view_level")
 	post := adminInt(c, body, "post_level")
 	reply := adminInt(c, body, "reply_level")
-	if fid <= 0 || view < 1 || view > forummodel.MaxForumLevel || post < 1 || post > forummodel.MaxForumLevel || reply < 1 || reply > forummodel.MaxForumLevel {
+	scope := adminInt(c, body, "view_scope")
+	if fid <= 0 || view < 1 || view > forummodel.MaxForumLevel || post < 1 || post > forummodel.MaxForumLevel || reply < 1 || reply > forummodel.MaxForumLevel || scope < 0 || scope > 2 {
 		RET.Fail(c, 400, nil, "fid 或等级参数错误")
 		return
 	}
@@ -257,8 +258,12 @@ func updateForumLevels(c *gin.Context) {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
+	if err := forummodel.SetForumViewScope(fid, scope); err != nil {
+		RET.Fail(c, 500, nil, "保存失败")
+		return
+	}
 	RET.Success(c, 0, map[string]interface{}{
-		"fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
+		"fid": fid, "view_scope": scope, "view_level": view, "post_level": post, "reply_level": reply,
 	}, "版块等级门槛已保存")
 }
 

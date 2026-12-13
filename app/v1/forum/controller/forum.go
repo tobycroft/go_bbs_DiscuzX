@@ -86,6 +86,7 @@ func decorateForumLevel(forum map[string]interface{}, uid int64) {
 	view, post, reply := model.ForumLevels(fid)
 	_, canAccess := model.ForumAccessLevel(uid, fid)
 	_, canPost := model.ForumPostLevel(uid, fid)
+	forum["view_scope"] = model.ForumViewScope(fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
 	forum["reply_level"] = reply
@@ -149,6 +150,7 @@ func detail(c *gin.Context) {
 	view, post, reply := model.ForumLevels(fid)
 	required, allowed := model.ForumAccessLevel(uid, fid)
 	_, canPost := model.ForumPostLevel(uid, fid)
+	forum["view_scope"] = model.ForumViewScope(fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
 	forum["reply_level"] = reply
@@ -156,7 +158,14 @@ func detail(c *gin.Context) {
 	forum["can_access"] = allowed
 	forum["can_post"] = canPost
 	if !allowed {
-		RET.Fail(c, 403, forum, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		scope := model.ForumViewScope(fid)
+		message := fmt.Sprintf("该版块需要 %d 级用户才能访问", required)
+		if scope == 1 {
+			message = "该版块仅登录用户可访问"
+		} else if scope == 2 {
+			message = "该版块需要 LV1 及以上用户才能访问"
+		}
+		RET.Fail(c, 403, forum, message)
 		return
 	}
 	forum["types"] = model.Api_types(fid)
