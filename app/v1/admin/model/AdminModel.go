@@ -344,13 +344,17 @@ func UpdateSiteSettings(name, logo, logoHash, footer string) bool {
 	return true
 }
 
-// CollectorSettings 返回采集器配置；令牌不回传明文，只告诉后台是否已配置。
+// CollectorSettings 返回采集器配置，包含当前生效令牌，便于后台查看与复制。
+// 生效令牌与 CollectorAuth 一致：后台配置优先，未配置时回退部署级环境变量。
 func CollectorSettings() map[string]interface{} {
 	kv := SystemParamModel.Api_KV()
-	configured := strings.TrimSpace(kv[SystemParamModel.CollectorKeyToken]) != "" ||
-		strings.TrimSpace(app_conf.CollectorToken) != ""
+	token := strings.TrimSpace(kv[SystemParamModel.CollectorKeyToken])
+	if token == "" {
+		token = app_conf.CollectorToken
+	}
 	return map[string]interface{}{
-		"token_configured": configured,
+		"token":            token,
+		"token_configured": token != "",
 		"enabled":          SystemParamModel.CollectorEnabled(),
 	}
 }
