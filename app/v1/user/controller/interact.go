@@ -17,6 +17,7 @@ func InteractController(route *gin.RouterGroup) {
 
 	route.POST("/like", like)
 	route.DELETE("/like", unlike)
+	route.GET("/like/status", likeStatus)
 	route.POST("/favorite", favorite)
 	route.DELETE("/favorite", unfavorite)
 	route.POST("/poke/:uid", poke)
@@ -69,6 +70,26 @@ func unlike(c *gin.Context) {
 		bumpLikeCount(likeType, itemID, -1)
 	}
 	RET.Success(c, 0, map[string]interface{}{"liked": false}, nil)
+}
+
+// likeStatus 查询当前用户是否已赞及目标点赞数。
+func likeStatus(c *gin.Context) {
+	uid := headerUID(c)
+	likeType := InputToInt(c.Query("like_type"))
+	itemID := InputToInt(c.Query("item_id"))
+	if likeType < 1 || likeType > 2 || itemID <= 0 {
+		RET.Fail(c, 400, nil, "参数错误")
+		return
+	}
+	v, _ := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_like WHERE uid = ? AND like_type = ? AND item_id = ?", uid, likeType, itemID)
+	likedCount, _ := toInt64E(v)
+	countSQL := "SELECT likes FROM bbs_thread WHERE tid = ?"
+	if likeType == 2 {
+		countSQL = "SELECT likes FROM bbs_post WHERE pid = ?"
+	}
+	v, _ = CommonModel.RawQueryValue(countSQL, itemID)
+	total, _ := toInt64E(v)
+	RET.Success(c, 0, map[string]interface{}{"liked": likedCount > 0, "count": total}, nil)
 }
 
 func bumpLikeCount(likeType, itemID int64, delta int64) {

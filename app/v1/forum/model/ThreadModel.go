@@ -167,7 +167,7 @@ func Api_attachments(tid interface{}) []map[string]interface{} {
 
 // ---------- 发帖 / 回复（database/sql 事务） ----------
 
-// Tx_create_thread 新建主题：首帖 pid == tid，返回 tid
+// Tx_create_thread 新建主题：首帖 pid 由 bbs_post 自增分配，返回 tid
 func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string) (int64, error) {
 	now := time.Now().Format("2006-01-02 15:04:05")
 	tx, err := database.Database.GetExecuteDB().Begin()
@@ -183,16 +183,21 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 		return 0, err
 	}
 	tid, _ := res.LastInsertId()
-	// 首帖：pid == tid（新帖 tid 在 2000 万+，与迁移 pid（<6400 万）不冲突）
-	if _, err = tx.Exec("INSERT INTO "+postTable+
-		" (tid, position, pid, author_uid, author_name, dateline, subject, quote_pid, image_count, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-		tid, 1, tid, uid, authorName, now, title, 0, 0, now); err != nil {
+	// 首帖 pid 由 bbs_post 自增分配，避免与历史 pid/tid 号段冲突。
+	postRes, err := tx.Exec("INSERT INTO "+postTable+
+		" (tid, position, pid, author_uid, author_name, dateline, subject, quote_pid, image_count, created_at) VALUES (?,?,NULL,?,?,?,?,?,?,?)",
+		tid, 1, uid, authorName, now, title, 0, 0, now)
+	if err != nil {
+		return 0, err
+	}
+	firstPid, _ := postRes.LastInsertId()
+	if _, err = tx.Exec("UPDATE "+threadTable+" SET first_pid = ? WHERE tid = ?", firstPid, tid); err != nil {
 		return 0, err
 	}
 	if _, err = tx.Exec("INSERT INTO "+threadFieldTable+" (tid, content_html, content_text) VALUES (?,?,?)", tid, contentHTML, contentText); err != nil {
 		return 0, err
 	}
-	if _, err = tx.Exec("INSERT INTO "+postFieldTable+" (pid, content_html, content_text) VALUES (?,?,?)", tid, contentHTML, contentText); err != nil {
+	if _, err = tx.Exec("INSERT INTO "+postFieldTable+" (pid, content_html, content_text) VALUES (?,?,?)", firstPid, contentHTML, contentText); err != nil {
 		return 0, err
 	}
 	if _, err = tx.Exec("UPDATE bbs_forum SET threads = threads + 1, posts = posts + 1 WHERE fid = ?", fid); err != nil {

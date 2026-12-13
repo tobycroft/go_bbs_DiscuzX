@@ -13,7 +13,24 @@ import (
 )
 
 func ThreadController(route *gin.RouterGroup) {
+	forummodel.EnsureRoleTables()
+	route.GET("/:tid/permission", threadPermission)
 	route.GET("/:tid", threadDetail)
+}
+
+// threadPermission 查询当前用户对主题的操作权限（未登录返回全部 false）。
+func threadPermission(c *gin.Context) {
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil || tid <= 0 {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	uid, _ := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	canEdit := forummodel.CanEditThread(uid, tid)
+	RET.Success(c, 0, map[string]interface{}{
+		"can_edit":     canEdit,
+		"can_moderate": canEdit && forummodel.IsAdminOrSuperModerator(uid),
+	}, nil)
 }
 
 // threadDetail 主题详情：主题 + 楼层（含正文、作者、附件临时地址）

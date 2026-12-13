@@ -3,11 +3,13 @@ package controller
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseController"
+	"main.go/common/BaseModel/CommonModel"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
@@ -19,6 +21,7 @@ func ThreadWriteController(route *gin.RouterGroup) {
 
 	route.POST("", create)
 	route.POST("/:tid/reply", reply)
+	route.PUT("/:tid", editThread)
 	route.PUT("/:tid/displayorder", stick)
 	route.PUT("/:tid/digest", digest)
 	route.DELETE("/:tid", remove)
@@ -117,11 +120,92 @@ func reply(c *gin.Context) {
 	RET.Success(c, 0, map[string]interface{}{"pid": pid}, "回复成功")
 }
 
-// stick 置顶（版主权限：v1 简化为登录即可，后续接权限组）
+// editThread 作者或版主编辑主题标题/分类/正文（首帖）。
+func editThread(c *gin.Context) {
+	uid, _, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil || tid <= 0 {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	if !forummodel.CanEditThread(uid, tid) {
+		RET.Fail(c, 403, nil, "没有编辑该帖子的权限")
+		return
+	}
+	titleStr := strings.TrimSpace(c.PostForm("title"))
+	contentHTML := c.PostForm("content_html")
+	if titleStr == "" && contentHTML == "" {
+		RET.Fail(c, 400, nil, "没有需要更新的内容")
+		return
+	}
+	if titleStr != "" && len(titleStr) > 90 {
+		RET.Fail(c, 400, nil, "标题不能超过 90 字")
+		return
+	}
+	now := time.Now().Format("2006-01-02 15:04:05")
+	if titleStr != "" {
+		if _, err := CommonModel.RawExec("UPDATE bbs_thread SET title = ?, updated_at = ? WHERE tid = ?", titleStr, now, tid); err != nil {
+			RET.Fail(c, 500, nil, "保存失败")
+			return
+		}
+		if _, err := CommonModel.RawExec("UPDATE bbs_post SET subject = ? WHERE tid = ? AND position = 1", titleStr, tid); err != nil {
+			RET.Fail(c, 500, nil, "保存失败")
+			return
+		}
+	}
+	if typeid := strings.TrimSpace(c.PostForm("typeid")); typeid != "" {
+		if n, e := strconv.ParseInt(typeid, 10, 64); e == nil && n >= 0 {
+			_, _ = CommonModel.RawExec("UPDATE bbs_thread SET typeid = ? WHERE tid = ?", n, tid)
+		}
+	}
+	if contentHTML != "" {
+		htmlStr := AossTempUrl.Canonicalize(contentHTML)
+		if len(htmlStr) > 300000 {
+			RET.Fail(c, 400, nil, "正文过长")
+			return
+		}
+		if _, err := CommonModel.RawExec("UPDATE bbs_threadfield SET content_html = ?, content_text = ? WHERE tid = ?", htmlStr, stripTags(htmlStr), tid); err != nil {
+			RET.Fail(c, 500, nil, "保存失败")
+			return
+		}
+		if _, err := CommonModel.RawExec("UPDATE bbs_postfield pf JOIN bbs_post p ON p.pid = pf.pid SET pf.content_html = ?, pf.content_text = ? WHERE p.tid = ? AND p.position = 1", htmlStr, stripTags(htmlStr), tid); err != nil {
+			RET.Fail(c, 500, nil, "保存失败")
+			return
+		}
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid}, "已保存")
+}
+
+func requireModerator(c *gin.Context, tid int64) bool {
+	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
+	if err != nil || uid <= 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return false
+	}
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return false
+	}
+	fid := toInt(thread["fid"])
+	if !forummodel.CanModerateForum(uid, fid) {
+		RET.Fail(c, 403, nil, "没有版块管理权限")
+		return false
+	}
+	return true
+}
+
+// stick 置顶（版主/管理员权限）
 func stick(c *gin.Context) {
 	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
 	if err != nil {
 		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	if !requireModerator(c, tid) {
 		return
 	}
 	l, e := strconv.Atoi(c.PostForm("level"))
@@ -143,6 +227,9 @@ func digest(c *gin.Context) {
 		RET.Fail(c, 400, nil, "tid 参数错误")
 		return
 	}
+	if !requireModerator(c, tid) {
+		return
+	}
 	l, e := strconv.Atoi(c.PostForm("level"))
 	if e != nil || l < 0 || l > 3 {
 		RET.Fail(c, 400, nil, "level 参数错误")
@@ -160,6 +247,9 @@ func remove(c *gin.Context) {
 	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
 	if err != nil {
 		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	if !requireModerator(c, tid) {
 		return
 	}
 	if forummodel.Api_set_displayorder(tid, -1) {
