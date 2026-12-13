@@ -45,18 +45,20 @@ func threadPermission(c *gin.Context) {
 	_, canPost := forummodel.ForumReplyLevel(uid, fid)
 	readLevel, _ := forummodel.ToInt64Export(thread["read_level"])
 	RET.Success(c, 0, map[string]interface{}{
-		"can_edit":     forummodel.CanEditThread(uid, tid),
-		"can_moderate": forummodel.IsAdminOrSuperModerator(uid) && forummodel.CanEditThread(uid, tid),
-		"can_report":   uid > 0,
-		"can_access":   canAccess,
-		"can_post":     canPost,
-		"can_read":     forummodel.CanReadThread(uid, thread),
-		"view_level":   view,
-		"post_level":   post,
-		"reply_level":  reply,
-		"read_level":   readLevel,
-		"user_level":   forummodel.UserLevel(uid),
-		"audit_status": thread["audit_status"],
+		"can_edit":       forummodel.CanEditThread(uid, tid),
+		"can_moderate":   forummodel.IsAdminOrSuperModerator(uid) && forummodel.CanEditThread(uid, tid),
+		"can_move":       forummodel.IsAdminOrSuperModerator(uid) || forummodel.IsForumModerator(uid, fid),
+		"movable_forums": forummodel.MovableForumOptions(uid),
+		"can_report":     uid > 0,
+		"can_access":     canAccess,
+		"can_post":       canPost,
+		"can_read":       forummodel.CanReadThread(uid, thread),
+		"view_level":     view,
+		"post_level":     post,
+		"reply_level":    reply,
+		"read_level":     readLevel,
+		"user_level":     forummodel.UserLevel(uid),
+		"audit_status":   thread["audit_status"],
 	}, nil)
 }
 

@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -257,6 +258,62 @@ func SetThreadAudit(tid, status int64) bool {
 	}
 	_, err := CommonModel.RawExec("UPDATE "+threadTable+" SET audit_status = ?, updated_at = NOW() WHERE tid = ?", status, tid)
 	return err == nil
+}
+
+// MoveThread 把主题移动到目标版块，并同步两个版块的主题/回复计数。
+func MoveThread(tid, fromFid, toFid int64) bool {
+	if tid <= 0 || fromFid <= 0 || toFid <= 0 || fromFid == toFid {
+		return false
+	}
+	tx, err := database.Database.GetExecuteDB().Begin()
+	if err != nil {
+		return false
+	}
+	defer tx.Rollback()
+	var replies int64
+	if err = tx.QueryRow("SELECT COALESCE(replies,0) FROM "+threadTable+" WHERE tid = ? AND fid = ? FOR UPDATE", tid, fromFid).Scan(&replies); err != nil {
+		return false
+	}
+	if _, err = tx.Exec("UPDATE "+threadTable+" SET fid = ?, updated_at = NOW() WHERE tid = ?", toFid, tid); err != nil {
+		return false
+	}
+	if _, err = tx.Exec("UPDATE "+forumTable+" SET threads = GREATEST(threads - 1, 0), posts = GREATEST(posts - ?, 0) WHERE fid = ?", replies+1, fromFid); err != nil {
+		return false
+	}
+	if _, err = tx.Exec("UPDATE "+forumTable+" SET threads = threads + 1, posts = posts + ? WHERE fid = ?", replies+1, toFid); err != nil {
+		return false
+	}
+	return tx.Commit() == nil
+}
+
+// MoveForumThreads 把一个版块的全部主题迁移到另一个版块。
+func MoveForumThreads(fromFid, toFid int64) (int64, error) {
+	if fromFid <= 0 || toFid <= 0 || fromFid == toFid {
+		return 0, errors.New("版块参数错误")
+	}
+	tx, err := database.Database.GetExecuteDB().Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var count, replySum int64
+	if err = tx.QueryRow("SELECT COUNT(*), COALESCE(SUM(COALESCE(replies,0)),0) FROM "+threadTable+" WHERE fid = ? FOR UPDATE", fromFid).Scan(&count, &replySum); err != nil {
+		return 0, err
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	if _, err = tx.Exec("UPDATE "+threadTable+" SET fid = ?, updated_at = NOW() WHERE fid = ?", toFid, fromFid); err != nil {
+		return 0, err
+	}
+	total := count + replySum
+	if _, err = tx.Exec("UPDATE "+forumTable+" SET threads = 0, posts = GREATEST(posts - ?, 0) WHERE fid = ?", total, fromFid); err != nil {
+		return 0, err
+	}
+	if _, err = tx.Exec("UPDATE "+forumTable+" SET threads = threads + ?, posts = posts + ? WHERE fid = ?", count, total, toFid); err != nil {
+		return 0, err
+	}
+	return count, tx.Commit()
 }
 
 // SetThreadReadLevel 管理员调整主题阅读等级。

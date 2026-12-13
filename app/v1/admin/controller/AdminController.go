@@ -34,6 +34,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/forum-levels", updateForumLevels)
 		authed.GET("/forum-tree", adminForumTree)
 		authed.PUT("/forum-tree", updateForumTree)
+		authed.POST("/forums", createForum)
+		authed.DELETE("/forums/:fid", deleteForum)
 	}
 }
 
@@ -293,6 +295,46 @@ func updateForumTree(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"list": forummodel.AdminForumTree()}, "板块层级已保存")
+}
+
+func createForum(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	gid := adminInt(c, body, "group_id")
+	parent := adminInt(c, body, "parent_fid")
+	if gid <= 0 {
+		groups := forummodel.AdminForumTree()
+		if len(groups) > 0 {
+			gid, _ = forummodel.ToInt64Export(groups[0]["group_id"])
+		}
+	}
+	name := strings.TrimSpace(adminParam(c, "name"))
+	if name == "" {
+		if v, ok := body["name"]; ok && v != nil {
+			name = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	fid, err := forummodel.CreateForum(name, gid, parent)
+	if err != nil {
+		RET.Fail(c, 400, nil, err.Error())
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"fid": fid}, "版块已新增")
+}
+
+func deleteForum(c *gin.Context) {
+	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
+	if err != nil || fid <= 0 {
+		RET.Fail(c, 400, nil, "版块参数错误")
+		return
+	}
+	if err := forummodel.DeleteForum(fid); err != nil {
+		RET.Fail(c, 400, nil, err.Error())
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"fid": fid}, "版块已删除")
 }
 
 func adminInt(c *gin.Context, body map[string]interface{}, key string) int64 {

@@ -450,9 +450,94 @@ func UpdateForumTree(nodes []map[string]interface{}) error {
 	return nil
 }
 
+// MovableForumOptions 返回用户可把帖子移动到的版块：普通用户为空，超级版主/管理员为全部，版主为自己管理的版块。
+func MovableForumOptions(uid int64) []map[string]interface{} {
+	rows, err := CommonModel.RawQuery("SELECT fid, group_id, name, parent_fid FROM " + forumTable + " ORDER BY display_order ASC, fid ASC")
+	if err != nil {
+		return []map[string]interface{}{}
+	}
+	out := make([]map[string]interface{}, 0, len(rows))
+	all := IsAdminOrSuperModerator(uid)
+	fids := ModeratorForumIDs(uid)
+	allowed := map[int64]bool{}
+	for _, fid := range fids {
+		allowed[fid] = true
+	}
+	for _, row := range rows {
+		fid, ok := ToInt64Export(row["fid"])
+		if !ok || fid <= 0 || (!all && !allowed[fid]) {
+			continue
+		}
+		out = append(out, map[string]interface{}{"fid": fid, "name": row["name"]})
+	}
+	return out
+}
+
 func nodeInt(v interface{}) int64 {
 	if b, ok := v.(bool); ok && b {
 		return 1
 	}
 	return statInt(v)
+}
+
+// CreateForum 新增版块，返回新 fid。
+func CreateForum(name string, groupID, parentFid int64) (int64, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || groupID <= 0 {
+		return 0, errors.New("版块名称与分组不能为空")
+	}
+	if parentFid > 0 {
+		rows, err := CommonModel.RawQuery("SELECT group_id FROM "+forumTable+" WHERE fid = ?", parentFid)
+		if err != nil || len(rows) == 0 {
+			return 0, errors.New("父版块不存在")
+		}
+		if statInt(rows[0]["group_id"]) != groupID {
+			return 0, errors.New("不能跨分组新增子版块")
+		}
+	}
+	maxOrderRaw, _ := CommonModel.RawQueryValue("SELECT COALESCE(MAX(display_order),0) FROM "+forumTable+" WHERE group_id = ?", groupID)
+	maxOrder, _ := ToInt64Export(maxOrderRaw)
+	if _, err := CommonModel.RawExec("INSERT INTO "+forumTable+" (name, group_id, parent_fid, display_order, threads, posts, today_posts, audit_new_threads) VALUES (?,?,?,?,0,0,0,0)", name, groupID, parentFid, maxOrder+1); err != nil {
+		return 0, err
+	}
+	row, err := CommonModel.RawQuery("SELECT fid FROM "+forumTable+" WHERE name = ? AND group_id = ? AND parent_fid = ? ORDER BY fid DESC LIMIT 1", name, groupID, parentFid)
+	if err != nil || len(row) == 0 {
+		return 0, errors.New("新增成功但未获取到版块编号")
+	}
+	fid, _ := ToInt64Export(row[0]["fid"])
+	return fid, nil
+}
+
+// ForumDeleteBlockers 返回删除版块前的前置条件：有无子版块与帖子数。
+func ForumDeleteBlockers(fid int64) (int64, int64, error) {
+	childRaw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM "+forumTable+" WHERE parent_fid = ?", fid)
+	if err != nil {
+		return 0, 0, err
+	}
+	threadRaw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM "+threadTable+" WHERE fid = ?", fid)
+	if err != nil {
+		return 0, 0, err
+	}
+	childCount, _ := ToInt64Export(childRaw)
+	threadCount, _ := ToInt64Export(threadRaw)
+	return childCount, threadCount, nil
+}
+
+// DeleteForum 删除空版块（无子版块、无帖子）。
+func DeleteForum(fid int64) error {
+	if fid <= 0 {
+		return errors.New("版块参数错误")
+	}
+	children, threads, err := ForumDeleteBlockers(fid)
+	if err != nil {
+		return err
+	}
+	if children > 0 {
+		return errors.New("请先删除子版块")
+	}
+	if threads > 0 {
+		return errors.New("版块内还有帖子，不能删除")
+	}
+	_, err = CommonModel.RawExec("DELETE FROM "+forumTable+" WHERE fid = ?", fid)
+	return err
 }

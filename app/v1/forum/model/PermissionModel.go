@@ -151,6 +151,18 @@ func CanModerateForum(uid, fid int64) bool {
 	return IsAdminOrSuperModerator(uid) || IsForumModerator(uid, fid)
 }
 
+// CanMoveThreadTo 判断用户能否把主题移动到目标版块。
+// 普通用户不能移动；版主只能在自己管理的版块之间移动；超级版主与管理员不受限。
+func CanMoveThreadTo(uid, fromFid, toFid int64) bool {
+	if uid <= 0 || fromFid <= 0 || toFid <= 0 || fromFid == toFid {
+		return false
+	}
+	if IsAdminOrSuperModerator(uid) {
+		return true
+	}
+	return CanModerateForum(uid, fromFid) && CanModerateForum(uid, toFid)
+}
+
 // CanModerateThread 是否可管理指定主题的内容审核。
 func CanModerateThread(uid, tid int64) bool {
 	if uid <= 0 || tid <= 0 {

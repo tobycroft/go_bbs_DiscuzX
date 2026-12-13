@@ -24,6 +24,8 @@ func ThreadWriteController(route *gin.RouterGroup) {
 	route.POST("", create)
 	route.POST("/:tid/reply", reply)
 	route.PUT("/:tid", editThread)
+	route.PUT("/:tid/move", moveThread)
+	route.PUT("/forums/:fid/move-threads", moveForumThreads)
 	route.PUT("/:tid/displayorder", stick)
 	route.PUT("/:tid/digest", digest)
 	route.DELETE("/:tid", remove)
@@ -158,6 +160,81 @@ func reply(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"pid": pid}, "回复成功")
+}
+
+func moveThread(c *gin.Context) {
+	uid, _, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil || tid <= 0 {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+	fromFid, ok := forummodel.ToInt64Export(thread["fid"])
+	if !ok || fromFid <= 0 {
+		RET.Fail(c, 400, nil, "主题版块参数错误")
+		return
+	}
+	var body map[string]interface{}
+	if e := c.ShouldBindJSON(&body); e != nil {
+		body = map[string]interface{}{}
+	}
+	toFid, _ := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(body["fid"])), 10, 64)
+	if toFid <= 0 {
+		toFid, _ = strconv.ParseInt(c.PostForm("fid"), 10, 64)
+	}
+	if toFid <= 0 {
+		toFid, _ = strconv.ParseInt(c.Query("fid"), 10, 64)
+	}
+	if !forummodel.CanMoveThreadTo(uid, fromFid, toFid) {
+		RET.Fail(c, 403, nil, "无权把主题移动到该版块")
+		return
+	}
+	if !forummodel.MoveThread(tid, fromFid, toFid) {
+		RET.Fail(c, 400, nil, "移动失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid, "fid": toFid}, "主题已移动")
+}
+
+func moveForumThreads(c *gin.Context) {
+	uid, _, ok := currentUser(c)
+	if !ok {
+		return
+	}
+	fromFid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
+	if err != nil || fromFid <= 0 {
+		RET.Fail(c, 400, nil, "版块参数错误")
+		return
+	}
+	var body map[string]interface{}
+	if e := c.ShouldBindJSON(&body); e != nil {
+		body = map[string]interface{}{}
+	}
+	toFid, _ := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(body["fid"])), 10, 64)
+	if toFid <= 0 {
+		toFid, _ = strconv.ParseInt(c.PostForm("fid"), 10, 64)
+	}
+	if toFid <= 0 {
+		toFid, _ = strconv.ParseInt(c.Query("fid"), 10, 64)
+	}
+	if !forummodel.CanMoveThreadTo(uid, fromFid, toFid) {
+		RET.Fail(c, 403, nil, "无权把该版块帖子移动到目标版块")
+		return
+	}
+	count, err := forummodel.MoveForumThreads(fromFid, toFid)
+	if err != nil {
+		RET.Fail(c, 400, nil, "移动失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"count": count, "fid": toFid}, "帖子已移动")
 }
 
 // editThread 作者或版主编辑主题标题/分类/正文（首帖）。
