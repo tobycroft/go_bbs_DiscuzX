@@ -176,6 +176,16 @@ func editThread(c *gin.Context) {
 			return
 		}
 	}
+	thread := forummodel.Api_find_thread(tid)
+	field := forummodel.Api_field(tid)
+	if thread != nil {
+		titleForIndex, _ := thread["title"].(string)
+		contentForIndex := ""
+		if field != nil {
+			contentForIndex, _ = field["content_text"].(string)
+		}
+		forummodel.IndexThread(tid, titleForIndex, contentForIndex)
+	}
 	RET.Success(c, 0, map[string]interface{}{"tid": tid}, "已保存")
 }
 

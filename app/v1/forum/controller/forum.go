@@ -16,9 +16,33 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/:fid/threads", threads)
 }
 
-// SearchController 版块内搜索（全站搜索待独立搜索引擎接入）
+// SearchController 全文搜索（全站 + 版块内）
 func SearchController(route *gin.RouterGroup) {
+	model.EnsureSearchTables()
+	model.StartSearchBackfill()
+	route.GET("", searchAll)
 	route.GET("/forum/:fid", searchForum)
+}
+
+// searchAll 全站全文搜索；fid 可选。
+func searchAll(c *gin.Context) {
+	keyword := c.Query("keyword")
+	if len([]rune(keyword)) < 1 {
+		RET.Fail(c, 400, nil, "关键词不能为空")
+		return
+	}
+	fid, _ := strconv.ParseInt(c.Query("fid"), 10, 64)
+	beforeTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
+	limit := 20
+	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
+		limit = n
+	}
+	list := model.Search(keyword, fid, beforeTid, int64(limit+1))
+	hasMore := len(list) > limit
+	if hasMore {
+		list = list[:limit]
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": list, "has_more": hasMore}, nil)
 }
 
 func tree(c *gin.Context) {
@@ -111,7 +135,7 @@ func searchForum(c *gin.Context) {
 	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
 		limit = n
 	}
-	list := model.Api_search_by_forum(fid, keyword, beforeTid, limit+1)
+	list := model.Search(keyword, fid, beforeTid, int64(limit+1))
 	hasMore := false
 	if len(list) > limit {
 		hasMore = true

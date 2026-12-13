@@ -209,6 +209,7 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 	if err = tx.Commit(); err != nil {
 		return 0, err
 	}
+	IndexThread(tid, title, contentText)
 	return tid, nil
 }
 
