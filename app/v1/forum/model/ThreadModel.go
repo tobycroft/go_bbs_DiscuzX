@@ -215,12 +215,24 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 }
 
 // ModerationThreadList 内容管理帖子列表：管理员与超级版主看全部，版主只看自己版块。
+// 只返回当前已开启新帖审核的版块：未开启审核的版块历史帖不进入待审核/已审核列表。
+// 审核开关切换只改变后续新帖的默认状态，不会回填历史帖。
 func ModerationThreadList(uid, status, beforeTid, limit int64) []map[string]interface{} {
 	if limit <= 0 || limit > 100 {
 		limit = 30
 	}
+	auditFIDs := ForumAuditEnabledFIDs()
+	if len(auditFIDs) == 0 {
+		return []map[string]interface{}{}
+	}
 	args := []interface{}{}
 	where := "1 = 1"
+	auditParts := make([]string, 0, len(auditFIDs))
+	for _, fid := range auditFIDs {
+		auditParts = append(auditParts, "?")
+		args = append(args, fid)
+	}
+	where += " AND fid IN (" + strings.Join(auditParts, ",") + ")"
 	if !IsAdminOrSuperModerator(uid) {
 		fids := ModeratorForumIDs(uid)
 		if len(fids) == 0 {

@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -161,7 +162,27 @@ func ForumAudit(fid int64) bool {
 	return strings.TrimSpace(levelKV()[fmt.Sprintf(auditLevelKey, fid)]) == "1"
 }
 
+// ForumAuditEnabledFIDs 返回当前启用了新帖审核的版块。
+// 内容管理的待审核/已审核列表只展示这些版块：未开启审核的版块历史帖一律不进入审核列表。
+func ForumAuditEnabledFIDs() []int64 {
+	kv := levelKV()
+	prefix := strings.TrimSuffix(fmt.Sprintf(auditLevelKey, int64(0)), "0")
+	out := make([]int64, 0, len(kv))
+	for key, value := range kv {
+		if !strings.HasPrefix(key, prefix) || strings.TrimSpace(value) != "1" {
+			continue
+		}
+		fid, err := strconv.ParseInt(strings.TrimPrefix(key, prefix), 10, 64)
+		if err == nil && fid > 0 {
+			out = append(out, fid)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
 // SetForumAudit 设置版块新帖审核开关。
+// 只影响开关变更后新建的帖子，不回填既有主题：之前发布的帖子保持原审核状态。
 func SetForumAudit(fid int64, enabled bool) error {
 	val := "0"
 	if enabled {
