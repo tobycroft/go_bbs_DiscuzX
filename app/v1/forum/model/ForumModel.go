@@ -226,10 +226,12 @@ func dashboardCount(key string) int {
 	return n
 }
 
-// Api_dashboard_threads 最新主题：tid 倒序（主键），排除隐藏主题。
+// Api_dashboard_threads 最新主题：按发帖时间倒序，排除隐藏主题。
+// 不能用 tid 倒序：采集器补采老帖、后台测试帖都会拿到更大的自增 tid，
+// 会把几个月前的帖子顶到首页最前面（与源站 Discuz 的“最新主题”顺序不一致）。
 func Api_dashboard_threads() []map[string]interface{} {
 	count := dashboardCount(SystemParamModel.DashboardKeyThreads)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0 ORDER BY tid DESC LIMIT " + strconv.Itoa(count))
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0 ORDER BY dateline DESC, tid DESC LIMIT " + strconv.Itoa(count))
 	if err != nil {
 		return []map[string]interface{}{}
 	}
@@ -260,7 +262,7 @@ func Api_dashboard_hot() []map[string]interface{} {
 func Api_dashboard_images() []map[string]interface{} {
 	count := dashboardCount(SystemParamModel.DashboardKeyImage)
 	images := make([]map[string]interface{}, 0, count)
-	rows, err := CommonModel.RawQuery("SELECT t.tid, t.fid, t.title, f.content_html FROM bbs_thread t JOIN bbs_threadfield f ON f.tid = t.tid WHERE t.displayorder >= 0 AND f.content_html LIKE '%aoss://%' ORDER BY t.tid DESC LIMIT " + strconv.Itoa(count*4))
+	rows, err := CommonModel.RawQuery("SELECT t.tid, t.fid, t.title, f.content_html FROM bbs_thread t JOIN bbs_threadfield f ON f.tid = t.tid WHERE t.displayorder >= 0 AND f.content_html LIKE '%aoss://%' ORDER BY t.dateline DESC, t.tid DESC LIMIT " + strconv.Itoa(count*4))
 	if err != nil {
 		return images
 	}
