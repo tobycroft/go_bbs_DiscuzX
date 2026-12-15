@@ -9,11 +9,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tobycroft/AossGoSdk"
 	"main.go/config/app_conf"
+	"main.go/extend/Cache"
 )
 
 /**
@@ -24,13 +24,7 @@ import (
  * 临时地址有有效期，不落库；缓存到过期前 10 分钟。
  */
 
-type cacheEntry struct {
-	url    string
-	expire time.Time
-}
-
 var (
-	cache      sync.Map // bucket|hash -> cacheEntry
 	httpClient = &http.Client{Timeout: 8 * time.Second}
 )
 
@@ -39,6 +33,7 @@ const (
 	aossEndpoint  = "https://upload.tuuz.cc:433"
 	tempURLPath   = "/v3/file/token/temp_url"
 	defaultTTL    = 86400 // 24h
+	cacheURLKey   = "aoss:url:"
 )
 
 func ttl() int {
@@ -87,15 +82,14 @@ func cacheKey(bucket, hash string) string {
 	return strings.ToLower(strings.TrimSpace(bucket)) + "|" + strings.ToLower(strings.TrimSpace(hash))
 }
 
+// cachedURL 读取签好的临时地址；有效期已由缓存 TTL 控制（签名时长 - 10 分钟）。
+// 走 Redis + 进程内缓存，重启后不用重新向 AOSS 换取地址。
 func cachedURL(key string) string {
-	if v, ok := cache.Load(key); ok {
-		e := v.(cacheEntry)
-		if time.Now().Before(e.expire) {
-			return e.url
-		}
-		cache.Delete(key)
+	u, ok := Cache.GetString(cacheURLKey + key)
+	if !ok {
+		return ""
 	}
-	return ""
+	return u
 }
 
 func storeURL(key, u string) {
@@ -103,7 +97,7 @@ func storeURL(key, u string) {
 	if keep < 60 {
 		keep = 60
 	}
-	cache.Store(key, cacheEntry{url: u, expire: time.Now().Add(time.Duration(keep) * time.Second)})
+	Cache.SetString(cacheURLKey+key, u, time.Duration(keep)*time.Second)
 }
 
 func sign(hash, bucket string) string {

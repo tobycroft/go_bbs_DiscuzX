@@ -165,6 +165,8 @@ func updateDashboardSettings(c *gin.Context) {
 		RET.Fail(c, 400, nil, "数量必须是 1 到 50 之间的整数")
 		return
 	}
+	// 看板条数变化后立即让首页缓存失效，否则要等 TTL 过期才能看到新条数。
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, adminmodel.DashboardSettings(), "看板配置已保存")
 }
 

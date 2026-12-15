@@ -136,6 +136,8 @@ func bumpLikeCount(likeType, itemID int64, delta int64) {
 	switch likeType {
 	case 1:
 		_, _ = CommonModel.RawExec("UPDATE bbs_thread SET likes = likes + ? WHERE tid = ?", delta, itemID)
+		// 热门主题按“浏览 + 点赞”排序，点赞后让首页看板缓存失效。
+		forummodel.InvalidateDashboard()
 	case 2:
 		_, _ = CommonModel.RawExec("UPDATE bbs_post SET likes = likes + ? WHERE pid = ?", delta, itemID)
 	}

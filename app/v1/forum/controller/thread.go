@@ -10,6 +10,7 @@ import (
 	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/extend/AossTempUrl"
+	"main.go/extend/Cache"
 	"main.go/tuuz"
 	"main.go/tuuz/RET"
 )
@@ -116,6 +117,61 @@ func threadDetail(c *gin.Context) {
 		go usermodel.RecordHistory(uid, tid)
 	}
 
+	// 正文、楼层、附件与图片临时地址是整页最重的一段（多次查询 + AOSS 签名），
+	// 按 tid + 版本号 + 分页缓存；帖内有写入时递增版本号被动重建。
+	content := threadContent{}
+	cacheKey := forummodel.ThreadContentKey(tid, page, limit)
+	if !Cache.GetJSON(cacheKey, &content) {
+		content = buildThreadContent(tid, page, limit)
+		if len(content.Posts) > 0 {
+			Cache.SetJSON(cacheKey, content, forummodel.ThreadContentTTL)
+		}
+	}
+
+	// 主题头部字段用实时数据，只有正文走缓存，避免标题/回复数/浏览数与列表不一致。
+	threadOut := map[string]interface{}{
+		"tid":          thread["tid"],
+		"fid":          thread["fid"],
+		"typeid":       thread["typeid"],
+		"type_name":    thread["type_name"],
+		"title":        thread["title"],
+		"author_uid":   thread["author_uid"],
+		"author_name":  thread["author_name"],
+		"dateline":     thread["dateline"],
+		"lastpost":     thread["lastpost"],
+		"replies":      thread["replies"],
+		"views":        thread["views"],
+		"displayorder": thread["displayorder"],
+		"digest":       thread["digest"],
+		"is_poll":      thread["is_poll"],
+		"content_html": content.ContentHTML,
+	}
+
+	RET.Success(c, 0, map[string]interface{}{
+		"thread":      threadOut,
+		"posts":       content.Posts,
+		"attachments": content.Attachments,
+		"total":       content.Total,
+		"page":        page,
+		"pageCount":   (int(content.Total) + limit - 1) / limit,
+		"view_level":  view,
+		"post_level":  post,
+		"reply_level": reply,
+		"user_level":  forummodel.UserLevel(uid),
+		"can_post":    canPost,
+	}, nil)
+}
+
+// threadContent 主题详情里可缓存的部分（不含任何随用户权限变化的数据）。
+type threadContent struct {
+	ContentHTML string                   `json:"content_html"`
+	Posts       []map[string]interface{} `json:"posts"`
+	Attachments []map[string]interface{} `json:"attachments"`
+	Total       int64                    `json:"total"`
+}
+
+// buildThreadContent 组装主题正文、当前页楼层、附件，并把 AOSS 引用批量签成临时地址。
+func buildThreadContent(tid int64, page, limit int) threadContent {
 	total := forummodel.Api_post_count(tid)
 	posts := forummodel.Api_posts(tid, page, limit)
 
@@ -235,41 +291,10 @@ func threadDetail(c *gin.Context) {
 		postList = append(postList, item)
 	}
 
-	// 主题正文
-	threadOut := map[string]interface{}{
-		"tid":          thread["tid"],
-		"fid":          thread["fid"],
-		"typeid":       thread["typeid"],
-		"type_name":    thread["type_name"],
-		"title":        thread["title"],
-		"author_uid":   thread["author_uid"],
-		"author_name":  thread["author_name"],
-		"dateline":     thread["dateline"],
-		"lastpost":     thread["lastpost"],
-		"replies":      thread["replies"],
-		"views":        thread["views"],
-		"displayorder": thread["displayorder"],
-		"digest":       thread["digest"],
-		"is_poll":      thread["is_poll"],
-		"content_html": rewriter(func() interface{} {
-			if tf != nil {
-				return tf["content_html"]
-			}
-			return ""
-		}()),
+	// 主题正文：只缓存签好临时地址后的 HTML，主题头部字段由调用方按实时数据填充。
+	contentHTML := ""
+	if tf != nil {
+		contentHTML, _ = rewriter(tf["content_html"]).(string)
 	}
-
-	RET.Success(c, 0, map[string]interface{}{
-		"thread":      threadOut,
-		"posts":       postList,
-		"attachments": attachList,
-		"total":       total,
-		"page":        page,
-		"pageCount":   (int(total) + limit - 1) / limit,
-		"view_level":  view,
-		"post_level":  post,
-		"reply_level": reply,
-		"user_level":  forummodel.UserLevel(uid),
-		"can_post":    canPost,
-	}, nil)
+	return threadContent{ContentHTML: contentHTML, Posts: postList, Attachments: attachList, Total: total}
 }

@@ -200,6 +200,8 @@ func moderationAuditThread(c *gin.Context) {
 		RET.Fail(c, 400, nil, "审核状态保存失败")
 		return
 	}
+	forummodel.InvalidateThread(tid)
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "status": status}, "审核状态已保存")
 }
 
@@ -216,5 +218,6 @@ func moderationSetThreadReadLevel(c *gin.Context) {
 		RET.Fail(c, 400, nil, "阅读等级保存失败")
 		return
 	}
+	forummodel.InvalidateThread(tid)
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "read_level": level}, "阅读等级已保存")
 }

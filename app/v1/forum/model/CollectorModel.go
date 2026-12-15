@@ -317,6 +317,9 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 		result.Avatars.record(status)
 	}
 
+	// 采集器写入后按 tid 精确失效主题详情缓存，并标记首页看板需要重建；
+	// 未变化的主题（skipped）不动缓存，避免整库重跑时把缓存全部打穿。
+	dashboardDirty := false
 	for i, item := range payload.Threads {
 		if item.SourceTID <= 0 || item.FID <= 0 || strings.TrimSpace(item.Title) == "" {
 			result.Threads.Failed++
@@ -342,8 +345,15 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 		if write.NeedIndex {
 			IndexThread(write.Tid, write.Title, write.Content)
 		}
+		if write.Thread != collectorSkipped {
+			InvalidateThread(write.Tid)
+			dashboardDirty = true
+		}
 	}
 
+	if dashboardDirty {
+		InvalidateDashboard()
+	}
 	return result
 }
 

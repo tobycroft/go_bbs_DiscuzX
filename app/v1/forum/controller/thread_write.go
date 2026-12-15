@@ -112,6 +112,7 @@ func create(c *gin.Context) {
 	if auditStatus == 0 {
 		echo = "发布成功，等待管理员审核"
 	}
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "audit_status": auditStatus}, echo)
 }
 
@@ -159,6 +160,8 @@ func reply(c *gin.Context) {
 		RET.Fail(c, 500, nil, "回复失败: "+err2.Error())
 		return
 	}
+	forummodel.InvalidateThread(tid)
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"pid": pid}, "回复成功")
 }
 
@@ -201,6 +204,8 @@ func moveThread(c *gin.Context) {
 		RET.Fail(c, 400, nil, "移动失败")
 		return
 	}
+	forummodel.InvalidateThread(tid)
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "fid": toFid}, "主题已移动")
 }
 
@@ -234,6 +239,7 @@ func moveForumThreads(c *gin.Context) {
 		RET.Fail(c, 400, nil, "移动失败")
 		return
 	}
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"count": count, "fid": toFid}, "帖子已移动")
 }
 
@@ -303,6 +309,8 @@ func editThread(c *gin.Context) {
 		}
 		forummodel.IndexThread(tid, titleForIndex, contentForIndex)
 	}
+	forummodel.InvalidateThread(tid)
+	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, map[string]interface{}{"tid": tid}, "已保存")
 }
 
@@ -341,6 +349,8 @@ func stick(c *gin.Context) {
 		return
 	}
 	if forummodel.Api_set_displayorder(tid, l) {
+		forummodel.InvalidateThread(tid)
+		forummodel.InvalidateDashboard()
 		RET.Success(c, 0, nil, "已更新置顶")
 	} else {
 		RET.Fail(c, 500, nil, "操作失败")
@@ -363,6 +373,8 @@ func digest(c *gin.Context) {
 		return
 	}
 	if forummodel.Api_set_digest(tid, l) {
+		forummodel.InvalidateThread(tid)
+		forummodel.InvalidateDashboard()
 		RET.Success(c, 0, nil, "已更新精华")
 	} else {
 		RET.Fail(c, 500, nil, "操作失败")
@@ -380,6 +392,8 @@ func remove(c *gin.Context) {
 		return
 	}
 	if forummodel.Api_set_displayorder(tid, -1) {
+		forummodel.InvalidateThread(tid)
+		forummodel.InvalidateDashboard()
 		RET.Success(c, 0, nil, "已删除")
 	} else {
 		RET.Fail(c, 500, nil, "操作失败")
