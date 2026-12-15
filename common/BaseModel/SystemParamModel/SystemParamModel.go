@@ -66,13 +66,28 @@ const (
 	SiteKeyLogo     = "site_logo"
 	SiteKeyLogoHash = "site_logo_hash"
 	SiteKeyFooter   = "site_footer"
+	// SiteKeyTheme 全站默认界面风格：default=现行样式，classic=老版 Discuz 风格。
+	SiteKeyTheme = "site_theme"
 )
 
 const (
 	DefaultSiteName   = "DiscuzX 社区"
 	DefaultSiteLogo   = ""
 	DefaultSiteFooter = ""
+
+	ThemeDefault = "default"
+	ThemeClassic = "classic"
 )
+
+// NormalizeSiteTheme 校验界面风格键；空值或未知值回退默认风格。
+func NormalizeSiteTheme(theme string) string {
+	switch strings.ToLower(strings.TrimSpace(theme)) {
+	case ThemeClassic:
+		return ThemeClassic
+	default:
+		return ThemeDefault
+	}
+}
 
 // SiteSettings 读取站点名称、Logo 与页脚；Logo 存 AOSS hash 时按 hash 现签临时地址。
 func SiteSettings() map[string]string {
@@ -93,6 +108,7 @@ func SiteSettings() map[string]string {
 		"site_logo":      logo,
 		"site_logo_hash": logoHash,
 		"site_footer":    kv[SiteKeyFooter],
+		"site_theme":     NormalizeSiteTheme(kv[SiteKeyTheme]),
 	}
 }
 

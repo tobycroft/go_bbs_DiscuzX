@@ -171,6 +171,7 @@ func profile(c *gin.Context) {
 	u["readme"] = profV(authmodel.ProfileFind(uid), "bio")
 	u["email"] = authmodel.Api_find(uid)["email"]
 	u["privacy"] = usermodel.GetPrivacy(uid)
+	u["theme"] = usermodel.UserTheme(uid)
 	u["is_admin"] = adminmodel.IsAdmin(uid)
 	u["is_super_admin"] = adminmodel.IsSuperAdmin(uid)
 	fids := forummodel.ModeratorForumIDs(uid)
@@ -204,15 +205,27 @@ func updateProfile(c *gin.Context) {
 	if c.PostForm("birthday") != "" {
 		data["birthday"] = c.PostForm("birthday")
 	}
-	if len(data) == 0 {
+	theme, hasTheme := c.GetPostForm("theme")
+	if len(data) == 0 && !hasTheme {
 		RET.Fail(c, 400, nil, "没有需要更新的内容")
 		return
 	}
-	if authmodel.ProfileUpdate(uid, data) {
-		RET.Success(c, 0, nil, "已保存")
-	} else {
+	if len(data) > 0 && !authmodel.ProfileUpdate(uid, data) {
 		RET.Fail(c, 500, nil, "保存失败")
+		return
 	}
+	if hasTheme {
+		theme = strings.ToLower(strings.TrimSpace(theme))
+		if theme != "" && theme != "default" && theme != "classic" {
+			RET.Fail(c, 400, nil, "界面风格参数错误")
+			return
+		}
+		if !usermodel.SetUserTheme(uid, theme) {
+			RET.Fail(c, 500, nil, "保存失败")
+			return
+		}
+	}
+	RET.Success(c, 0, nil, "已保存")
 }
 
 // avatar 上传头像（前端上传后把临时地址与 hash 传过来落库）

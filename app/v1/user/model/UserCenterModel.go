@@ -1,6 +1,10 @@
 package model
 
-import "main.go/common/BaseModel/CommonModel"
+import (
+	"encoding/json"
+
+	"main.go/common/BaseModel/CommonModel"
+)
 
 // EnsureTables 创建个人中心新增表。项目此前没有迁移框架，路由初始化时幂等建表。
 func EnsureTables() {
@@ -113,6 +117,55 @@ func AllowFriend(uid int64) bool {
 	}
 	v, ok := rows[0]["allow_friend"].(int64)
 	return !ok || v != 0
+}
+
+// UserTheme 读取用户界面风格偏好（存 bbs_member_profile.profile_json 的 theme），空值表示跟随站点默认。
+func UserTheme(uid int64) string {
+	if uid <= 0 {
+		return ""
+	}
+	rows, err := CommonModel.RawQuery("SELECT profile_json FROM bbs_member_profile WHERE uid = ?", uid)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	raw, ok := rows[0]["profile_json"].(string)
+	if !ok || raw == "" {
+		return ""
+	}
+	extra := map[string]interface{}{}
+	if json.Unmarshal([]byte(raw), &extra) != nil {
+		return ""
+	}
+	theme, _ := extra["theme"].(string)
+	return theme
+}
+
+// SetUserTheme 写入用户界面风格偏好；theme 为空表示清除偏好、跟随站点默认。
+func SetUserTheme(uid int64, theme string) bool {
+	if uid <= 0 {
+		return false
+	}
+	extra := map[string]interface{}{}
+	if rows, err := CommonModel.RawQuery("SELECT profile_json FROM bbs_member_profile WHERE uid = ?", uid); err == nil && len(rows) > 0 {
+		if raw, ok := rows[0]["profile_json"].(string); ok && raw != "" {
+			_ = json.Unmarshal([]byte(raw), &extra)
+		}
+	}
+	if theme == "" {
+		delete(extra, "theme")
+	} else {
+		extra["theme"] = theme
+	}
+	payload := ""
+	if len(extra) > 0 {
+		buf, err := json.Marshal(extra)
+		if err != nil {
+			return false
+		}
+		payload = string(buf)
+	}
+	_, err := CommonModel.RawExec("UPDATE bbs_member_profile SET profile_json = ?, updated_at = NOW() WHERE uid = ?", payload, uid)
+	return err == nil
 }
 
 func joinStrings(parts []string, sep string) string {

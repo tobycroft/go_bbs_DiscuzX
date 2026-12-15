@@ -308,13 +308,17 @@ func SiteSettings() map[string]string {
 	return SystemParamModel.SiteSettings()
 }
 
-// UpdateSiteSettings 校验并写入站点名称、Logo 与 Footer。
+// UpdateSiteSettings 校验并写入站点名称、Logo、Footer 与界面风格。
 // Logo 走 AOSS 上传时只存 hash，展示时由前端按 hash 现签临时地址，避免临时 URL 过期。
-func UpdateSiteSettings(name, logo, logoHash, footer string) bool {
+func UpdateSiteSettings(name, logo, logoHash, footer, theme string) bool {
 	name = strings.TrimSpace(name)
 	logo = strings.TrimSpace(logo)
 	logoHash = strings.ToLower(strings.TrimSpace(logoHash))
 	footer = strings.TrimSpace(footer)
+	theme = strings.ToLower(strings.TrimSpace(theme))
+	if theme != "" && theme != SystemParamModel.ThemeDefault && theme != SystemParamModel.ThemeClassic {
+		return false
+	}
 	if name == "" || len([]rune(name)) > 60 || len([]rune(logo)) > 500 || len([]rune(footer)) > 2000 {
 		return false
 	}
@@ -340,6 +344,11 @@ func UpdateSiteSettings(name, logo, logoHash, footer string) bool {
 	}
 	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyFooter, footer); err != nil {
 		return false
+	}
+	if theme != "" {
+		if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyTheme, theme); err != nil {
+			return false
+		}
 	}
 	return true
 }

@@ -212,8 +212,12 @@ func updateSiteSettings(c *gin.Context) {
 	if v, ok := body["site_footer"]; ok && v != nil {
 		footer = fmt.Sprint(v)
 	}
-	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer) {
-		RET.Fail(c, 400, nil, "站点名称或 Logo 参数错误")
+	theme := adminParam(c, "site_theme")
+	if v, ok := body["site_theme"]; ok && v != nil {
+		theme = fmt.Sprint(v)
+	}
+	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme) {
+		RET.Fail(c, 400, nil, "站点名称、Logo 或界面风格参数错误")
 		return
 	}
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")
