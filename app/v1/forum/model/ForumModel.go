@@ -244,12 +244,26 @@ func dashboardCount(key string) int {
 // Api_dashboard_threads 最新主题：按发帖时间倒序，排除隐藏主题。
 // 不能用 tid 倒序：采集器补采老帖、后台测试帖都会拿到更大的自增 tid，
 // 会把几个月前的帖子顶到首页最前面（与源站 Discuz 的“最新主题”顺序不一致）。
+// dashboardFidClause 首页「最新主题 / 最新回复」的来源板块过滤条件。
+// 后台勾选了来源板块就只从这些板块取，未配置则不限板块。
+func dashboardFidClause() string {
+	fids := SystemParamModel.DashboardSourceFids()
+	if len(fids) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(fids))
+	for _, fid := range fids {
+		parts = append(parts, strconv.FormatInt(fid, 10))
+	}
+	return " AND fid IN (" + strings.Join(parts, ",") + ")"
+}
+
 func Api_dashboard_threads() []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashThreads); ok {
 		return rows
 	}
 	count := dashboardCount(SystemParamModel.DashboardKeyThreads)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0 ORDER BY dateline DESC, tid DESC LIMIT " + strconv.Itoa(count))
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0" + dashboardFidClause() + " ORDER BY dateline DESC, tid DESC LIMIT " + strconv.Itoa(count))
 	if err != nil {
 		return []map[string]interface{}{}
 	}
@@ -263,7 +277,7 @@ func Api_dashboard_replies() []map[string]interface{} {
 		return rows
 	}
 	count := dashboardCount(SystemParamModel.DashboardKeyReplies)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0 ORDER BY lastpost DESC LIMIT " + strconv.Itoa(count))
+	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0" + dashboardFidClause() + " ORDER BY lastpost DESC LIMIT " + strconv.Itoa(count))
 	if err != nil {
 		return []map[string]interface{}{}
 	}

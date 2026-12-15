@@ -9,6 +9,7 @@ import (
 	adminmodel "main.go/app/v1/admin/model"
 	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseController"
+	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/tuuz/RET"
 )
 
@@ -161,13 +162,33 @@ func updateDashboardSettings(c *gin.Context) {
 		}
 		values[key] = n
 	}
-	if !adminmodel.UpdateDashboardSettings(values) {
+	// 来源板块：支持数组或逗号分隔字符串；不传则保持原值。
+	sourceFids := SystemParamModel.DashboardSourceFids()
+	if raw, ok := body[SystemParamModel.DashboardKeySourceFids]; ok && raw != nil {
+		sourceFids = parseFidList(raw)
+	}
+	if !adminmodel.UpdateDashboardSettings(values, sourceFids) {
 		RET.Fail(c, 400, nil, "数量必须是 1 到 50 之间的整数")
 		return
 	}
 	// 看板条数变化后立即让首页缓存失效，否则要等 TTL 过期才能看到新条数。
 	forummodel.InvalidateDashboard()
 	RET.Success(c, 0, adminmodel.DashboardSettings(), "看板配置已保存")
+}
+
+// parseFidList 兼容前端传数组（[1,2,3]）或字符串（"1,2,3"）两种形式。
+func parseFidList(raw interface{}) []int64 {
+	switch v := raw.(type) {
+	case []interface{}:
+		out := make([]int64, 0, len(v))
+		for _, item := range v {
+			if fid, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(item)), 10, 64); err == nil && fid > 0 {
+				out = append(out, fid)
+			}
+		}
+		return out
+	}
+	return SystemParamModel.ParseSourceFids(fmt.Sprint(raw))
 }
 
 func siteSettings(c *gin.Context) {

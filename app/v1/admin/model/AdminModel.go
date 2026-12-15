@@ -226,18 +226,19 @@ func normalizeDashboardCount(v string) int {
 	return n
 }
 
-// DashboardSettings 读取四项数量配置（缺失或非法时回退默认值 12）。
+// DashboardSettings 读取四项数量配置（缺失或非法时回退默认值 12）与来源板块。
 func DashboardSettings() map[string]interface{} {
 	kv := SystemParamModel.Api_KV()
-	out := make(map[string]interface{}, len(dashboardKeys))
+	out := make(map[string]interface{}, len(dashboardKeys)+1)
 	for _, key := range dashboardKeys {
 		out[key] = normalizeDashboardCount(kv[key])
 	}
+	out[SystemParamModel.DashboardKeySourceFids] = SystemParamModel.DashboardSourceFids()
 	return out
 }
 
-// UpdateDashboardSettings 校验并写入四项数量配置，范围 1~50。
-func UpdateDashboardSettings(values map[string]int) bool {
+// UpdateDashboardSettings 校验并写入四项数量配置（1~50）与来源板块。
+func UpdateDashboardSettings(values map[string]int, sourceFids []int64) bool {
 	for _, key := range dashboardKeys {
 		n, ok := values[key]
 		if !ok || n < dashboardMinCount || n > dashboardMaxCount {
@@ -249,7 +250,52 @@ func UpdateDashboardSettings(values map[string]int) bool {
 			return false
 		}
 	}
-	return true
+	return SystemParamModel.Api_set_val(SystemParamModel.DashboardKeySourceFids, joinSourceFids(sourceFids)) == nil
+}
+
+// joinSourceFids 只保留真实存在的板块，避免后台存进脏 fid 让看板整个空掉。
+func joinSourceFids(fids []int64) string {
+	if len(fids) == 0 {
+		return ""
+	}
+	rows, err := CommonModel.RawQuery("SELECT fid FROM bbs_forum")
+	if err != nil {
+		return ""
+	}
+	exists := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		if fid, ok := commonToInt64(row["fid"]); ok {
+			exists[fid] = true
+		}
+	}
+	parts := make([]string, 0, len(fids))
+	seen := map[int64]bool{}
+	for _, fid := range fids {
+		if fid <= 0 || seen[fid] || !exists[fid] {
+			continue
+		}
+		seen[fid] = true
+		parts = append(parts, strconv.FormatInt(fid, 10))
+	}
+	return strings.Join(parts, ",")
+}
+
+func commonToInt64(v interface{}) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case []byte:
+		parsed, err := strconv.ParseInt(string(n), 10, 64)
+		return parsed, err == nil
+	case string:
+		parsed, err := strconv.ParseInt(n, 10, 64)
+		return parsed, err == nil
+	case float64:
+		return int64(n), true
+	}
+	return 0, false
 }
 
 // SetUserLevel 管理员设定用户等级，范围 1~6。

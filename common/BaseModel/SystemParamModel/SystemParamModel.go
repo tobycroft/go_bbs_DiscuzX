@@ -2,6 +2,7 @@ package SystemParamModel
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/tobycroft/gorose-pro"
@@ -60,6 +61,8 @@ const (
 	DashboardKeyThreads = "dashboard_latest_threads_count"
 	DashboardKeyReplies = "dashboard_latest_replies_count"
 	DashboardKeyHot     = "dashboard_hot_topics_count"
+	// DashboardKeySourceFids 首页「最新主题 / 最新回复」的来源板块，逗号分隔 fid；空=全部板块。
+	DashboardKeySourceFids = "dashboard_source_fids"
 
 	// SiteKeyName / SiteKeyLogo / SiteKeyLogoHash / SiteKeyFooter 站点名称、Logo 与页脚。
 	SiteKeyName     = "site_name"
@@ -78,6 +81,26 @@ const (
 	ThemeDefault = "default"
 	ThemeClassic = "classic"
 )
+
+// ParseSourceFids 解析逗号分隔的板块 fid；非法项直接丢弃，空串返回空切片（表示不限板块）。
+func ParseSourceFids(raw string) []int64 {
+	out := make([]int64, 0, 8)
+	seen := map[int64]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		fid, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || fid <= 0 || seen[fid] {
+			continue
+		}
+		seen[fid] = true
+		out = append(out, fid)
+	}
+	return out
+}
+
+// DashboardSourceFids 首页「最新主题 / 最新回复」的来源板块；空表示全部板块。
+func DashboardSourceFids() []int64 {
+	return ParseSourceFids(fmt.Sprint(Api_find_val(DashboardKeySourceFids)))
+}
 
 // NormalizeSiteTheme 校验界面风格键；空值或未知值回退默认风格。
 func NormalizeSiteTheme(theme string) string {
