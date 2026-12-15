@@ -129,6 +129,17 @@ func threadDetail(c *gin.Context) {
 	}
 
 	// 主题头部字段用实时数据，只有正文走缓存，避免标题/回复数/浏览数与列表不一致。
+	onlyAuthor := false
+	if v, ok := forummodel.ToInt64Export(thread["only_author"]); ok && v == 1 {
+		onlyAuthor = true
+	}
+	// 「此帖仅作者可见」：楼主与管理人员能看到全部回复，其他人只能看到自己的楼层。
+	canSeeOnlyAuthor := !onlyAuthor || forummodel.CanSeeOnlyAuthorContent(uid, thread)
+	postsOut, attachmentsOut := content.Posts, content.Attachments
+	if onlyAuthor && !canSeeOnlyAuthor {
+		postsOut, attachmentsOut = maskOnlyAuthorContent(content.Posts, content.Attachments, uid)
+	}
+
 	threadOut := map[string]interface{}{
 		"tid":          thread["tid"],
 		"fid":          thread["fid"],
@@ -144,22 +155,56 @@ func threadDetail(c *gin.Context) {
 		"displayorder": thread["displayorder"],
 		"digest":       thread["digest"],
 		"is_poll":      thread["is_poll"],
+		"only_author":  onlyAuthor,
 		"content_html": content.ContentHTML,
 	}
 
 	RET.Success(c, 0, map[string]interface{}{
-		"thread":      threadOut,
-		"posts":       content.Posts,
-		"attachments": content.Attachments,
-		"total":       content.Total,
-		"page":        page,
-		"pageCount":   (int(content.Total) + limit - 1) / limit,
-		"view_level":  view,
-		"post_level":  post,
-		"reply_level": reply,
-		"user_level":  forummodel.UserLevel(uid),
-		"can_post":    canPost,
+		"thread":              threadOut,
+		"posts":               postsOut,
+		"attachments":         attachmentsOut,
+		"total":               content.Total,
+		"page":                page,
+		"pageCount":           (int(content.Total) + limit - 1) / limit,
+		"view_level":          view,
+		"post_level":          post,
+		"reply_level":         reply,
+		"user_level":          forummodel.UserLevel(uid),
+		"can_post":            canPost,
+		"only_author_visible": canSeeOnlyAuthor,
 	}, nil)
+}
+
+// maskOnlyAuthorContent 按查看者裁剪「此帖仅作者可见」主题的楼层与附件：
+// 查看者自己的楼层（含首帖）保留，其余楼层正文清空并标记 hidden，对应附件一并移除。
+func maskOnlyAuthorContent(posts []map[string]interface{}, attaches []map[string]interface{}, uid int64) ([]map[string]interface{}, []map[string]interface{}) {
+	visible := make(map[int64]bool, len(posts))
+	out := make([]map[string]interface{}, 0, len(posts))
+	for _, p := range posts {
+		author, _ := forummodel.ToInt64Export(p["author_uid"])
+		pid, _ := forummodel.ToInt64Export(p["pid"])
+		position, _ := forummodel.ToInt64Export(p["position"])
+		if position <= 1 || (uid > 0 && author == uid) {
+			visible[pid] = true
+			out = append(out, p)
+			continue
+		}
+		masked := make(map[string]interface{}, len(p))
+		for k, v := range p {
+			masked[k] = v
+		}
+		masked["content_html"] = ""
+		masked["hidden"] = true
+		out = append(out, masked)
+	}
+	kept := make([]map[string]interface{}, 0, len(attaches))
+	for _, a := range attaches {
+		pid, _ := forummodel.ToInt64Export(a["pid"])
+		if visible[pid] {
+			kept = append(kept, a)
+		}
+	}
+	return out, kept
 }
 
 // threadContent 主题详情里可缓存的部分（不含任何随用户权限变化的数据）。

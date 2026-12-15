@@ -169,7 +169,7 @@ func Api_attachments(tid interface{}) []map[string]interface{} {
 // ---------- 发帖 / 回复（database/sql 事务） ----------
 
 // Tx_create_thread 新建主题：首帖 pid 由 bbs_post 自增分配，返回 tid
-func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string, readLevel, auditStatus int64) (int64, error) {
+func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title, contentHTML, contentText string, readLevel, auditStatus, onlyAuthor int64) (int64, error) {
 	now := time.Now().Format("2006-01-02 15:04:05")
 	tx, err := database.Database.GetExecuteDB().Begin()
 	if err != nil {
@@ -177,9 +177,9 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 	}
 	defer tx.Rollback()
 	res, err := tx.Exec("INSERT INTO "+threadTable+
-		" (fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, read_level, audit_status, created_at, updated_at)"+
-		" VALUES (?,?,?,?,?,?,?,?,?,0,1,?,?,?,?)",
-		fid, typeid, typeName, title, uid, authorName, now, now, authorName, readLevel, auditStatus, now, now)
+		" (fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, read_level, audit_status, only_author, created_at, updated_at)"+
+		" VALUES (?,?,?,?,?,?,?,?,?,0,1,?,?,?,?,?)",
+		fid, typeid, typeName, title, uid, authorName, now, now, authorName, readLevel, auditStatus, onlyAuthor, now, now)
 	if err != nil {
 		return 0, err
 	}

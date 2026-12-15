@@ -102,8 +102,16 @@ func create(c *gin.Context) {
 	if forummodel.ForumAudit(f) && !forummodel.IsAdminOrSuperModerator(uid) && !forummodel.IsForumModerator(uid, f) {
 		auditStatus = 0
 	}
+	// 「此帖仅作者可见」：回复内容仅楼主与管理人员可见。
+	onlyAuthor := int64(0)
+	if v, exists := c.GetPostForm("only_author"); exists {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true":
+			onlyAuthor = 1
+		}
+	}
 
-	tid, err2 := forummodel.Tx_create_thread(uid, uname, f, typeid, typeName, titleStr, htmlStr, stripTags(htmlStr), readLevel, auditStatus)
+	tid, err2 := forummodel.Tx_create_thread(uid, uname, f, typeid, typeName, titleStr, htmlStr, stripTags(htmlStr), readLevel, auditStatus, onlyAuthor)
 	if err2 != nil {
 		RET.Fail(c, 500, nil, "发布失败: "+err2.Error())
 		return

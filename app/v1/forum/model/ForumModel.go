@@ -362,6 +362,8 @@ func EnsureForumSchema() {
 	ensureColumn(forumTable, "audit_new_threads", "TINYINT(1) NOT NULL DEFAULT 0")
 	ensureColumn(threadTable, "read_level", "INT NOT NULL DEFAULT 0")
 	ensureColumn(threadTable, "audit_status", "TINYINT(1) NOT NULL DEFAULT 1")
+	// only_author=1 表示「此帖仅作者可见」：回复内容仅楼主与管理人员可见。
+	ensureColumn(threadTable, "only_author", "TINYINT(1) NOT NULL DEFAULT 0")
 	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL)")
 }
 

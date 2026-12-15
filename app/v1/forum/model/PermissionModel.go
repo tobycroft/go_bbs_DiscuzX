@@ -196,6 +196,19 @@ func CanViewThread(uid int64, thread map[string]interface{}) bool {
 	return uid > 0 && IsForumModerator(uid, fid)
 }
 
+// CanSeeOnlyAuthorContent 是否可以看到「此帖仅作者可见」主题的全部回复内容：
+// 楼主本人、管理员、超级版主、本版版主可看，其余人只能看到自己的回复。
+func CanSeeOnlyAuthorContent(uid int64, thread map[string]interface{}) bool {
+	if uid <= 0 || thread == nil {
+		return false
+	}
+	if author, ok := toInt64(thread["author_uid"]); ok && author == uid {
+		return true
+	}
+	fid, _ := toInt64(thread["fid"])
+	return CanModerateForum(uid, fid)
+}
+
 // CanReadThread 阅读等级是否允许：作者本人与管理员不受限制。
 func CanReadThread(uid int64, thread map[string]interface{}) bool {
 	if thread == nil {
