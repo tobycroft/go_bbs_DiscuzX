@@ -64,7 +64,7 @@ func publicUser(uid int64) map[string]interface{} {
 	prof := authmodel.ProfileFind(uid)
 	avatar := ""
 	if prof != nil {
-		avatar = AossTempUrl.Get(str(prof["avatar_hash"]))
+		avatar = AossTempUrl.GetAvatar(str(prof["avatar_hash"]), str(prof["avatar_url"]))
 	}
 	return map[string]interface{}{
 		"uid":        user["uid"],
@@ -248,7 +248,7 @@ func avatar(c *gin.Context) {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
-	RET.Success(c, 0, map[string]interface{}{"avatar_url": AossTempUrl.Get(str(hash))}, "头像已更新")
+	RET.Success(c, 0, map[string]interface{}{"avatar_url": AossTempUrl.GetAvatar(str(hash), str(url))}, "头像已更新")
 }
 
 // ---------- 我的列表 ----------
@@ -412,7 +412,7 @@ func sentFriendApplies(c *gin.Context) {
 func friends(c *gin.Context) {
 	uid := headerUid(c)
 	rows, err := CommonModel.RawQuery(`SELECT f.friend_uid, m.username AS friend_name, m.group_name,
-		COALESCE(p.avatar_hash,'') AS avatar_hash
+		COALESCE(p.avatar_hash,'') AS avatar_hash, COALESCE(p.avatar_url,'') AS avatar_url
 		FROM bbs_friend f
 		LEFT JOIN bbs_member m ON m.uid = f.friend_uid
 		LEFT JOIN bbs_member_profile p ON p.uid = f.friend_uid
@@ -424,8 +424,9 @@ func friends(c *gin.Context) {
 	// 头像换临时地址
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, r := range rows {
-		r["friend_avatar"] = AossTempUrl.Get(str(r["avatar_hash"]))
+		r["friend_avatar"] = AossTempUrl.GetAvatar(str(r["avatar_hash"]), str(r["avatar_url"]))
 		delete(r, "avatar_hash")
+		delete(r, "avatar_url")
 		out = append(out, r)
 	}
 	RET.Success(c, 0, out, nil)
@@ -479,7 +480,7 @@ func credits(c *gin.Context) {
 func notifications(c *gin.Context) {
 	uid := headerUid(c)
 	rows, err := CommonModel.RawQuery(`SELECT n.id, n.type, n.actor_uid, n.item_type, n.item_id, n.content, n.is_read, n.dateline,
-		m.username AS actor_name, COALESCE(p.avatar_hash,'') AS actor_hash
+		m.username AS actor_name, COALESCE(p.avatar_hash,'') AS actor_hash, COALESCE(p.avatar_url,'') AS actor_avatar_url
 		FROM bbs_notification n
 		LEFT JOIN bbs_member m ON m.uid = n.actor_uid
 		LEFT JOIN bbs_member_profile p ON p.uid = n.actor_uid
@@ -490,8 +491,9 @@ func notifications(c *gin.Context) {
 	}
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, r := range rows {
-		r["actor_avatar"] = AossTempUrl.Get(str(r["actor_hash"]))
+		r["actor_avatar"] = AossTempUrl.GetAvatar(str(r["actor_hash"]), str(r["actor_avatar_url"]))
 		delete(r, "actor_hash")
+		delete(r, "actor_avatar_url")
 		out = append(out, r)
 	}
 	RET.Success(c, 0, map[string]interface{}{"list": out}, nil)

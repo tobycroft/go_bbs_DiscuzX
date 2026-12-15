@@ -61,6 +61,33 @@ func Get(hash string) string {
 	return GetWithBucket(hash, "")
 }
 
+// 头像落库地址形如 https://image.tuuz.cc:433/attachment/stb_avatar/<md5>.jpg，
+// 从中取出真实 bucket：采集端把头像放在独立 bucket，按默认图片 bucket 签会 404。
+var attachmentBucketRe = regexp.MustCompile(`/attachment/([A-Za-z0-9_-]+)/[0-9a-fA-F]{32}`)
+
+func bucketFromAttachmentURL(raw string) string {
+	if m := attachmentBucketRe.FindStringSubmatch(raw); len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
+// GetAvatar 签发用户头像临时地址。
+// bucket 优先取头像落库地址里的 /attachment/<bucket>/ 段（采集头像是 stb_avatar），
+// 取不到时用 AOSS_BUCKET_AVATAR（默认 stb_avatar）；签名失败会再回退到项目默认 bucket，
+// 兼容论坛自己上传到图片 bucket 的头像。
+func GetAvatar(hash, avatarURL string) string {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" || hash == "0" {
+		return ""
+	}
+	bucket := bucketFromAttachmentURL(avatarURL)
+	if bucket == "" {
+		bucket = app_conf.AossBucketAvatar
+	}
+	return GetWithBucket(hash, bucket)
+}
+
 // GetWithBucket 按 md5 + bucket 签发 AOSS /file/ 临时地址。
 // bucket 不匹配时服务端会返回“未找到文件，或文件不属于当前 Bucket”。
 func GetWithBucket(hash, bucket string) string {

@@ -270,16 +270,17 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 			}()),
 		}
 		if a := authors[authorUid]; a != nil {
-			avHash := ""
+			avHash, avURL := "", ""
 			if prof := authmodel.ProfileFind(a["uid"]); prof != nil {
 				avHash, _ = prof["avatar_hash"].(string)
+				avURL, _ = prof["avatar_url"].(string)
 			}
 			item["author"] = map[string]interface{}{
 				"uid":        a["uid"],
 				"username":   a["username"],
 				"group_name": a["group_name"],
 				"credits":    a["credits"],
-				"avatar_url": AossTempUrl.Get(avHash),
+				"avatar_url": AossTempUrl.GetAvatar(avHash, avURL),
 			}
 		} else {
 			item["author"] = map[string]interface{}{
