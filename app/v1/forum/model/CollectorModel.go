@@ -704,14 +704,40 @@ func collectorUpsertUser(tx *sql.Tx, item CollectorUser) (collectorWriteStatus, 
 	}
 
 	memberValues := map[string]interface{}{
-		"username":   username,
 		"group_name": groupName,
 		"credits":    item.Credits,
 		"regdate":    collectorDBDateTime(regdate, now),
 		"lastvisit":  collectorDBDateTime(lastvisit, now),
 		"updated_at": now,
 	}
-	if _, err = collectorUpsert(tx, collectorMemberTable, "uid", localUID, memberValues, memberValues); err != nil {
+	// bbs_member.uk_username 是唯一索引：源站重名用户（历史数据里已经有 '幸福５'、
+	// '寒风1' 这类同名的两个账号）如果照原样写 username，整条 upsert 会报 1062，
+	// 这些用户就永远同步不上。规则：已存在用户保留本地用户名不覆盖；新建用户重名时
+	// 追加来源 uid 后缀，保证一定能落库。
+	taken, takenErr := collectorUsernameTaken(tx, username, localUID)
+	if takenErr != nil {
+		return "", takenErr
+	}
+	updateValues := memberValues
+	insertValues := map[string]interface{}{}
+	for k, v := range memberValues {
+		insertValues[k] = v
+	}
+	switch {
+	case !taken:
+		memberValues["username"] = username
+		insertValues["username"] = username
+		updateValues = memberValues
+	case existed:
+		// 保留本地已有用户名，其余字段照常更新
+		updateValues = memberValues
+	default:
+		suffixed := collectorAvailableUsername(tx, username, item.SourceUID)
+		insertValues["username"] = suffixed
+		updateValues["username"] = suffixed
+		memberValues["username"] = suffixed
+	}
+	if _, err = collectorUpsert(tx, collectorMemberTable, "uid", localUID, insertValues, updateValues); err != nil {
 		return "", err
 	}
 	if _, err = tx.Exec("INSERT IGNORE INTO "+collectorMemberCountTable+" (uid) VALUES (?)", localUID); err != nil {
@@ -739,6 +765,36 @@ func collectorUpsertUser(tx *sql.Tx, item CollectorUser) (collectorWriteStatus, 
 		return collectorUpdated, nil
 	}
 	return collectorCreated, nil
+}
+
+// collectorUsernameTaken 判断用户名是否已被其它本地用户占用（bbs_member.uk_username 唯一）。
+func collectorUsernameTaken(tx *sql.Tx, username string, localUID int64) (bool, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return false, nil
+	}
+	var uid int64
+	err := tx.QueryRow("SELECT uid FROM "+collectorMemberTable+" WHERE username = ? AND uid <> ? LIMIT 1", username, localUID).Scan(&uid)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// collectorAvailableUsername 重名时生成 name#来源uid、name#来源uid-2 …… 直到不冲突。
+func collectorAvailableUsername(tx *sql.Tx, username string, sourceUID int64) string {
+	candidate := fmt.Sprintf("%s#%d", username, sourceUID)
+	for i := 2; i <= 5; i++ {
+		taken, err := collectorUsernameTaken(tx, candidate, 0)
+		if err == nil && !taken {
+			return candidate
+		}
+		candidate = fmt.Sprintf("%s#%d-%d", username, sourceUID, i)
+	}
+	return candidate
 }
 
 func collectorUpsertAvatar(tx *sql.Tx, item CollectorAvatar) (collectorWriteStatus, error) {
