@@ -23,6 +23,8 @@ func UserController(route *gin.RouterGroup) {
 
 	route.GET("/:uid", info)
 	route.GET("/:uid/threads", space)
+	// 帖子页作者卡异步补数据：一次批量查多个作者的主题/帖子数、积分与等级
+	route.GET("/stats/:uids", statsBatch)
 
 	// 以下需要登录态
 	authed := route.Group("", BaseController.LoginedController())
@@ -66,6 +68,8 @@ func publicUser(uid int64) map[string]interface{} {
 	if prof != nil {
 		avatar = AossTempUrl.GetAvatar(str(prof["avatar_hash"]), str(prof["avatar_url"]))
 	}
+	// 主题/帖子数按作者聚合统计（个人空间页展示）
+	own := authorStats([]int64{uid})[strconv.FormatInt(uid, 10)]
 	return map[string]interface{}{
 		"uid":        user["uid"],
 		"username":   user["username"],
@@ -73,6 +77,9 @@ func publicUser(uid int64) map[string]interface{} {
 		"credits":    user["credits"],
 		"level":      adminmodel.LevelInfo(InputToInt(user["credits"]))["level"],
 		"regdate":    user["regdate"],
+		"threads":    own["threads"],
+		"posts":      own["posts"],
+		"replies":    own["replies"],
 		"avatar_url": avatar,
 		"bio":        profV(prof, "bio"),
 		"location":   profV(prof, "location"),
@@ -110,19 +117,9 @@ func info(c *gin.Context) {
 		RET.Fail(c, 404, nil, "用户不存在")
 		return
 	}
-	u["threads"] = countOf("bbs_member_count", "threads", uid)
-	u["replies"] = countOf("bbs_member_count", "replies", uid)
 	RET.Success(c, 0, u, nil)
 }
 
-func countOf(table, col string, uid interface{}) int64 {
-	v, err := CommonModel.RawQueryValue("SELECT "+col+" FROM "+table+" WHERE uid = ?", uid)
-	if err != nil {
-		return 0
-	}
-	n, _ := toInt64(v)
-	return n
-}
 
 func toInt64(v interface{}) (int64, bool) {
 	switch x := v.(type) {
@@ -166,8 +163,6 @@ func profile(c *gin.Context) {
 		RET.Fail(c, -1, "Auth_fail", "用户不存在")
 		return
 	}
-	u["threads"] = countOf("bbs_member_count", "threads", uid)
-	u["replies"] = countOf("bbs_member_count", "replies", uid)
 	u["readme"] = profV(authmodel.ProfileFind(uid), "bio")
 	u["email"] = authmodel.Api_find(uid)["email"]
 	u["privacy"] = usermodel.GetPrivacy(uid)
@@ -563,6 +558,92 @@ func InputToStr(v interface{}) string {
 func queryInt(c *gin.Context, key string) int64 {
 	n, _ := strconv.ParseInt(c.Query(key), 10, 64)
 	return n
+}
+
+// statsBatch 帖子页作者信息卡使用：uids 逗号分隔（最多 50 个）。
+// 主题数/帖子数需要 COUNT，按作者聚合一次查完，避免每层楼各打一个请求。
+func statsBatch(c *gin.Context) {
+	uids := make([]int64, 0, 20)
+	seen := make(map[int64]bool, 20)
+	for _, part := range strings.Split(c.Param("uids"), ",") {
+		uid, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || uid <= 0 || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		uids = append(uids, uid)
+		if len(uids) >= 50 {
+			break
+		}
+	}
+	RET.Success(c, 0, authorStats(uids), nil)
+}
+
+// authorStats 汇总作者的 主题数/帖子数/积分/等级；空入参返回空表。
+func authorStats(uids []int64) map[string]map[string]interface{} {
+	out := make(map[string]map[string]interface{}, len(uids))
+	if len(uids) == 0 {
+		return out
+	}
+	parts := make([]string, 0, len(uids))
+	for _, uid := range uids {
+		parts = append(parts, strconv.FormatInt(uid, 10))
+	}
+	in := strings.Join(parts, ",")
+	threads := countByAuthor("bbs_thread", in, " AND displayorder >= 0")
+	posts := countByAuthor("bbs_post", in, "")
+	rows, _ := CommonModel.RawQuery("SELECT uid, group_name, credits FROM bbs_member WHERE uid IN (" + in + ")")
+	for _, row := range rows {
+		uid := InputToInt(row["uid"])
+		out[strconv.FormatInt(uid, 10)] = authorStatItem(uid, str(row["group_name"]), InputToInt(row["credits"]), threads[uid], posts[uid])
+	}
+	// 会员表没记录（被删号等）但仍有发帖时也返回，避免前端一直显示 0
+	for _, uid := range uids {
+		key := strconv.FormatInt(uid, 10)
+		if _, ok := out[key]; ok {
+			continue
+		}
+		out[key] = authorStatItem(uid, "", 0, threads[uid], posts[uid])
+	}
+	return out
+}
+
+func authorStatItem(uid int64, group string, credits, threads, posts int64) map[string]interface{} {
+	level := adminmodel.LevelInfo(credits)
+	levelNum := InputToInt(level["level"])
+	if group == "" {
+		group = "会员"
+	}
+	// Discuz 语境下 帖子 = 主题 + 回复
+	replies := posts - threads
+	if replies < 0 {
+		replies = 0
+	}
+	return map[string]interface{}{
+		"uid":            uid,
+		"group_name":     group,
+		"credits":        credits,
+		"threads":        threads,
+		"posts":          posts,
+		"replies":        replies,
+		"group_level":    levelNum,
+		"level_name":     "LV" + strconv.FormatInt(levelNum, 10),
+		"level_progress": InputToInt(level["progress"]),
+		"level_next":     InputToInt(level["need"]),
+	}
+}
+
+// countByAuthor 按作者聚合条数，extra 追加附加过滤（如未删除）。
+func countByAuthor(table, in, extra string) map[int64]int64 {
+	out := make(map[int64]int64, 16)
+	rows, err := CommonModel.RawQuery("SELECT author_uid AS uid, COUNT(*) AS c FROM " + table + " WHERE author_uid IN (" + in + ")" + extra + " GROUP BY author_uid")
+	if err != nil {
+		return out
+	}
+	for _, row := range rows {
+		out[InputToInt(row["uid"])] = InputToInt(row["c"])
+	}
+	return out
 }
 
 func InputToInt(v interface{}) int64 {
