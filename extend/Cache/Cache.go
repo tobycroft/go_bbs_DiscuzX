@@ -105,7 +105,8 @@ func GetBytes(key string) ([]byte, bool) {
 	}
 	if v, ok := local.Load(key); ok {
 		e := v.(entry)
-		if time.Now().Before(e.expire) {
+		// expire 为零值表示持久化（后台定时刷新写入的看板数据），永不过期。
+		if e.expire.IsZero() || time.Now().Before(e.expire) {
 			return e.data, true
 		}
 		local.Delete(key)
@@ -124,6 +125,26 @@ func SetBytes(key string, data []byte, ttl time.Duration) {
 			markDegrade()
 		}
 	}
+}
+
+// SetBytesPersist 持久化写入：进程内永不过期，Redis 不设过期时间。
+// 供“后台定时刷新、读路径只读缓存”的看板数据使用——只要后台没刷新，首页就一直读到上一份数据。
+func SetBytesPersist(key string, data []byte) {
+	local.Store(key, entry{data: data, expire: time.Time{}})
+	if redisOK() {
+		if err := Redis.String_set(key, data, 0); err != nil {
+			markDegrade()
+		}
+	}
+}
+
+// SetJSONPersist 序列化后持久化写入缓存。
+func SetJSONPersist(key string, value interface{}) {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return
+	}
+	SetBytesPersist(key, data)
 }
 
 // Del 删除缓存键（Redis 与进程内同时清理）。

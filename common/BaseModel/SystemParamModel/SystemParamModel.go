@@ -63,6 +63,8 @@ const (
 	DashboardKeyHot     = "dashboard_hot_topics_count"
 	// DashboardKeySourceFids 首页「最新主题 / 最新回复」的来源板块，逗号分隔 fid；空=全部板块。
 	DashboardKeySourceFids = "dashboard_source_fids"
+	// DashboardKeyRefreshInterval 首页看板后台定时刷新间隔（秒）；缺省 60，合法范围 5~86400。
+	DashboardKeyRefreshInterval = "dashboard_refresh_interval"
 
 	// SiteKeyName / SiteKeyLogo / SiteKeyLogoHash / SiteKeyFooter 站点名称、Logo 与页脚。
 	SiteKeyName     = "site_name"
@@ -100,6 +102,31 @@ func ParseSourceFids(raw string) []int64 {
 // DashboardSourceFids 首页「最新主题 / 最新回复」的来源板块；空表示全部板块。
 func DashboardSourceFids() []int64 {
 	return ParseSourceFids(fmt.Sprint(Api_find_val(DashboardKeySourceFids)))
+}
+
+const (
+	DashboardRefreshDefault = 60
+	DashboardRefreshMin     = 5
+	DashboardRefreshMax     = 86400
+)
+
+// NormalizeDashboardRefreshInterval 校验刷新间隔（秒），非法或越界回退默认值。
+func NormalizeDashboardRefreshInterval(v int) int {
+	if v < DashboardRefreshMin || v > DashboardRefreshMax {
+		return DashboardRefreshDefault
+	}
+	return v
+}
+
+// DashboardRefreshInterval 读取后台配置的看板刷新间隔（秒），已 clamp 到合法范围。
+func DashboardRefreshInterval() int {
+	n := DashboardRefreshDefault
+	if raw := Api_find_val(DashboardKeyRefreshInterval); raw != nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(raw))); err == nil {
+			n = v
+		}
+	}
+	return NormalizeDashboardRefreshInterval(n)
 }
 
 // NormalizeSiteTheme 校验界面风格键；空值或未知值回退默认风格。

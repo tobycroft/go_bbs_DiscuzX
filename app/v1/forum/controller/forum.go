@@ -14,6 +14,7 @@ import (
 
 func ForumController(route *gin.RouterGroup) {
 	model.EnsureForumSchema()
+	model.StartDashboardRefresher()
 	route.GET("/tree", tree)
 	route.GET("/stats", stats)
 	route.GET("/site", site)

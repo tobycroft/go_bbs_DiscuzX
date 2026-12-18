@@ -27,6 +27,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.DELETE("/roles", revokeRole)
 		authed.GET("/dashboard-settings", dashboardSettings)
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
+		authed.GET("/dashboard-refresh", dashboardRefreshStatus)
+		authed.POST("/dashboard-refresh", dashboardRefreshNow)
 		authed.GET("/site-settings", siteSettings)
 		authed.PUT("/site-settings", updateSiteSettings)
 		authed.GET("/collector-settings", collectorSettings)
@@ -167,13 +169,31 @@ func updateDashboardSettings(c *gin.Context) {
 	if raw, ok := body[SystemParamModel.DashboardKeySourceFids]; ok && raw != nil {
 		sourceFids = parseFidList(raw)
 	}
-	if !adminmodel.UpdateDashboardSettings(values, sourceFids) {
-		RET.Fail(c, 400, nil, "数量必须是 1 到 50 之间的整数")
+	// 刷新间隔：不传则保持原值。
+	refreshInterval := SystemParamModel.DashboardRefreshInterval()
+	if raw, ok := body[SystemParamModel.DashboardKeyRefreshInterval]; ok && raw != nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(raw))); err == nil {
+			refreshInterval = n
+		}
+	}
+	if !adminmodel.UpdateDashboardSettings(values, sourceFids, refreshInterval) {
+		RET.Fail(c, 400, nil, "看板配置不合法：数量需为 1~50，刷新间隔需为 5~86400 秒")
 		return
 	}
-	// 看板条数变化后立即让首页缓存失效，否则要等 TTL 过期才能看到新条数。
-	forummodel.InvalidateDashboard()
+	// 保存后异步刷新一次，让新条数/新间隔尽快生效；不阻塞请求，旧缓存期间照常展示。
+	forummodel.ScheduleDashboardRefresh()
 	RET.Success(c, 0, adminmodel.DashboardSettings(), "看板配置已保存")
+}
+
+// dashboardRefreshStatus 返回看板后台刷新的当前状态（间隔、上次刷新、距下次刷新）。
+func dashboardRefreshStatus(c *gin.Context) {
+	RET.Success(c, 0, forummodel.DashboardRefreshStatus(), nil)
+}
+
+// dashboardRefreshNow 立即同步重建一次看板缓存，用于后台手动干预。
+func dashboardRefreshNow(c *gin.Context) {
+	forummodel.RefreshDashboard()
+	RET.Success(c, 0, forummodel.DashboardRefreshStatus(), "看板已立即刷新")
 }
 
 // parseFidList 兼容前端传数组（[1,2,3]）或字符串（"1,2,3"）两种形式。

@@ -352,7 +352,7 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 	}
 
 	if dashboardDirty {
-		InvalidateDashboard()
+		ScheduleDashboardRefresh()
 	}
 	return result
 }

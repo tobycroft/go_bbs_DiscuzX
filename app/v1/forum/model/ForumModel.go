@@ -10,7 +10,6 @@ import (
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/extend/AossTempUrl"
-	"main.go/extend/Cache"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 )
@@ -141,14 +140,12 @@ func statInt(v interface{}) int64 {
 	return n
 }
 
-// Api_stats 站点统计：结果缓存 statsTTL，写操作通过 InvalidateDashboard 失效。
+// Api_stats 站点统计：只读缓存，由后台定时刷新写入；未命中返回空对象，前端按 0/— 归一展示。
 func Api_stats() map[string]interface{} {
 	if cached, ok := LoadCachedMap(cacheKeyStats); ok {
 		return cached
 	}
-	ret := buildStats()
-	Cache.SetJSON(cacheKeyStats, ret, statsTTL)
-	return ret
+	return map[string]interface{}{}
 }
 
 // buildStats 站点统计（冗余计数求和，不实时 COUNT 大表）
@@ -241,9 +238,6 @@ func dashboardCount(key string) int {
 	return n
 }
 
-// Api_dashboard_threads 最新主题：按发帖时间倒序，排除隐藏主题。
-// 不能用 tid 倒序：采集器补采老帖、后台测试帖都会拿到更大的自增 tid，
-// 会把几个月前的帖子顶到首页最前面（与源站 Discuz 的“最新主题”顺序不一致）。
 // dashboardFidClause 首页「最新主题 / 最新回复」的来源板块过滤条件。
 // 后台勾选了来源板块就只从这些板块取，未配置则不限板块。
 func dashboardFidClause() string {
@@ -258,59 +252,59 @@ func dashboardFidClause() string {
 	return " AND fid IN (" + strings.Join(parts, ",") + ")"
 }
 
+// buildDashboardThreads 最新主题：按发帖时间倒序，排除隐藏主题。
+// 不能用 tid 倒序：采集器补采老帖、后台测试帖都会拿到更大的自增 tid，
+// 会把几个月前的帖子顶到首页最前面（与源站 Discuz 的“最新主题”顺序不一致）。
+func buildDashboardThreads() ([]map[string]interface{}, error) {
+	count := dashboardCount(SystemParamModel.DashboardKeyThreads)
+	return CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0" + dashboardFidClause() + " ORDER BY dateline DESC, tid DESC LIMIT " + strconv.Itoa(count))
+}
+
+// Api_dashboard_threads 只读缓存；后台未刷新到数据时返回空数组，不回源查库。
 func Api_dashboard_threads() []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashThreads); ok {
 		return rows
 	}
-	count := dashboardCount(SystemParamModel.DashboardKeyThreads)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, type_name, title, author_name, dateline, replies, views FROM bbs_thread WHERE displayorder >= 0" + dashboardFidClause() + " ORDER BY dateline DESC, tid DESC LIMIT " + strconv.Itoa(count))
-	if err != nil {
-		return []map[string]interface{}{}
-	}
-	Cache.SetJSON(cacheKeyDashThreads, rows, dashboardTTL)
-	return rows
+	return []map[string]interface{}{}
 }
 
-// Api_dashboard_replies 最新回复：按 lastpost 倒序，取真正有回复的主题。
+// buildDashboardReplies 最新回复：按 lastpost 倒序，取真正有回复的主题。
+func buildDashboardReplies() ([]map[string]interface{}, error) {
+	count := dashboardCount(SystemParamModel.DashboardKeyReplies)
+	return CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0" + dashboardFidClause() + " ORDER BY lastpost DESC LIMIT " + strconv.Itoa(count))
+}
+
+// Api_dashboard_replies 只读缓存；后台未刷新到数据时返回空数组。
 func Api_dashboard_replies() []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashReplies); ok {
 		return rows
 	}
-	count := dashboardCount(SystemParamModel.DashboardKeyReplies)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, lastposter AS author_name, lastpost AS dateline, replies FROM bbs_thread WHERE displayorder >= 0 AND replies > 0" + dashboardFidClause() + " ORDER BY lastpost DESC LIMIT " + strconv.Itoa(count))
-	if err != nil {
-		return []map[string]interface{}{}
-	}
-	Cache.SetJSON(cacheKeyDashReplies, rows, dashboardTTL)
-	return rows
+	return []map[string]interface{}{}
 }
 
-// Api_dashboard_hot 热门主题：近 7 天按浏览量 + 点赞排序。
+// buildDashboardHot 热门主题：近 7 天按浏览量 + 点赞排序。
+func buildDashboardHot() ([]map[string]interface{}, error) {
+	count := dashboardCount(SystemParamModel.DashboardKeyHot)
+	return CommonModel.RawQuery("SELECT tid, fid, title, views, likes, replies, author_name FROM bbs_thread WHERE dateline >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND displayorder >= 0 ORDER BY (views + likes * 10) DESC LIMIT " + strconv.Itoa(count))
+}
+
+// Api_dashboard_hot 只读缓存；后台未刷新到数据时返回空数组。
 func Api_dashboard_hot() []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashHot); ok {
 		return rows
 	}
-	count := dashboardCount(SystemParamModel.DashboardKeyHot)
-	rows, err := CommonModel.RawQuery("SELECT tid, fid, title, views, likes, replies, author_name FROM bbs_thread WHERE dateline >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND displayorder >= 0 ORDER BY (views + likes * 10) DESC LIMIT " + strconv.Itoa(count))
-	if err != nil {
-		return []map[string]interface{}{}
-	}
-	Cache.SetJSON(cacheKeyDashHot, rows, dashboardTTL)
-	return rows
+	return []map[string]interface{}{}
 }
 
-// Api_dashboard_images 最新图片：正文含 aoss:// 引用的主题，提取首个 md5 签临时地址。
-func Api_dashboard_images() []map[string]interface{} {
-	if rows, ok := LoadCachedRows(cacheKeyDashImages); ok {
-		return rows
-	}
+// buildDashboardImages 最新图片：正文含 aoss:// 引用的主题，提取首个 md5 签临时地址。
+func buildDashboardImages() ([]map[string]interface{}, error) {
 	count := dashboardCount(SystemParamModel.DashboardKeyImage)
 	images := make([]map[string]interface{}, 0, count)
 	rows, err := CommonModel.RawQuery("SELECT t.tid, t.fid, t.title, f.content_html FROM bbs_thread t JOIN bbs_threadfield f ON f.tid = t.tid WHERE t.displayorder >= 0 AND f.content_html LIKE '%aoss://%' ORDER BY t.dateline DESC, t.tid DESC LIMIT " + strconv.Itoa(count*4))
 	if err != nil {
-		return images
+		return images, err
 	}
-	// 看板封面图同样改为批量签发：先收集每行的第一张图，再一次性换取临时地址。
+	// 看板封面图批量签发：先收集每行的第一张图，再一次性换取临时地址。
 	firstRefs := make([]AossTempUrl.Ref, len(rows))
 	refs := make([]AossTempUrl.Ref, 0, len(rows))
 	for i, row := range rows {
@@ -339,11 +333,15 @@ func Api_dashboard_images() []map[string]interface{} {
 			break
 		}
 	}
-	// 签发失败（AOSS 抖动）时不缓存空结果，避免首页图片区空白数分钟。
-	if len(images) > 0 {
-		Cache.SetJSON(cacheKeyDashImages, images, imagesTTL)
+	return images, nil
+}
+
+// Api_dashboard_images 只读缓存；后台未刷新到数据时返回空数组。
+func Api_dashboard_images() []map[string]interface{} {
+	if rows, ok := LoadCachedRows(cacheKeyDashImages); ok {
+		return rows
 	}
-	return images
+	return []map[string]interface{}{}
 }
 
 // Api_dashboard 聚合接口（兼容旧客户端）：内部复用四个独立函数。

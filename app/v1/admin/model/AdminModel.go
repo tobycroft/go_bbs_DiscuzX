@@ -226,31 +226,38 @@ func normalizeDashboardCount(v string) int {
 	return n
 }
 
-// DashboardSettings 读取四项数量配置（缺失或非法时回退默认值 12）与来源板块。
+// DashboardSettings 读取四项数量配置（缺失或非法时回退默认值 12）、来源板块与刷新间隔。
 func DashboardSettings() map[string]interface{} {
 	kv := SystemParamModel.Api_KV()
-	out := make(map[string]interface{}, len(dashboardKeys)+1)
+	out := make(map[string]interface{}, len(dashboardKeys)+2)
 	for _, key := range dashboardKeys {
 		out[key] = normalizeDashboardCount(kv[key])
 	}
 	out[SystemParamModel.DashboardKeySourceFids] = SystemParamModel.DashboardSourceFids()
+	out[SystemParamModel.DashboardKeyRefreshInterval] = SystemParamModel.DashboardRefreshInterval()
 	return out
 }
 
-// UpdateDashboardSettings 校验并写入四项数量配置（1~50）与来源板块。
-func UpdateDashboardSettings(values map[string]int, sourceFids []int64) bool {
+// UpdateDashboardSettings 校验并写入四项数量配置（1~50）、来源板块与刷新间隔（5~86400 秒）。
+func UpdateDashboardSettings(values map[string]int, sourceFids []int64, refreshInterval int) bool {
 	for _, key := range dashboardKeys {
 		n, ok := values[key]
 		if !ok || n < dashboardMinCount || n > dashboardMaxCount {
 			return false
 		}
 	}
+	if refreshInterval < SystemParamModel.DashboardRefreshMin || refreshInterval > SystemParamModel.DashboardRefreshMax {
+		return false
+	}
 	for _, key := range dashboardKeys {
 		if err := SystemParamModel.Api_set_val(key, strconv.Itoa(values[key])); err != nil {
 			return false
 		}
 	}
-	return SystemParamModel.Api_set_val(SystemParamModel.DashboardKeySourceFids, joinSourceFids(sourceFids)) == nil
+	if err := SystemParamModel.Api_set_val(SystemParamModel.DashboardKeySourceFids, joinSourceFids(sourceFids)); err != nil {
+		return false
+	}
+	return SystemParamModel.Api_set_val(SystemParamModel.DashboardKeyRefreshInterval, strconv.Itoa(refreshInterval)) == nil
 }
 
 // joinSourceFids 只保留真实存在的板块，避免后台存进脏 fid 让看板整个空掉。

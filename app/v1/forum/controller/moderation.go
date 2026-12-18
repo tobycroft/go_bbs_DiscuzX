@@ -201,7 +201,7 @@ func moderationAuditThread(c *gin.Context) {
 		return
 	}
 	forummodel.InvalidateThread(tid)
-	forummodel.InvalidateDashboard()
+	forummodel.ScheduleDashboardRefresh()
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "status": status}, "审核状态已保存")
 }
 

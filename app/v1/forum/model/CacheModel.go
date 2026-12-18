@@ -8,16 +8,19 @@ import (
 )
 
 /**
- * 论坛缓存键与失效约定。
+ * 论坛缓存键约定。
  *
- * 键全部由 Cache 统一加项目前缀；这里只维护语义化的键名，
- * 任何写操作（发帖、回复、编辑、审核、采集器写入）都必须调用对应的失效函数，
- * 让下一次读取被动重建缓存。
+ * 键全部由 Cache 统一加项目前缀；这里只维护语义化的键名。
+ * 首页看板数据（forum:dashboard:* 与 forum:stats）采用「后台定时刷新、读路径只读」模型：
+ *   - DashboardRefresher 按后台配置的间隔主动查库并持久化写入（SetJSONPersist，不设过期）；
+ *   - 读接口只从缓存取，未命中返回空，绝不回源查库；
+ *   - 任何写操作（发帖/回复/编辑/审核/点赞/采集器写入/配置变更）调用 ScheduleDashboardRefresh，
+ *     异步去抖刷新后覆盖旧值；刷新失败时旧数据继续展示，不会把首页清空。
  */
 
 const (
 	cacheKeyStats          = "forum:stats"
-	cacheKeyDashboard      = "forum:dashboard"
+	cacheKeyDashMeta       = "forum:dashboard:meta"
 	cacheKeyDashThreads    = "forum:dashboard:threads"
 	cacheKeyDashReplies    = "forum:dashboard:replies"
 	cacheKeyDashHot        = "forum:dashboard:hot"
@@ -25,10 +28,7 @@ const (
 	cacheThreadVersionBase = "forum:thread:ver:"
 	cacheThreadContentBase = "forum:thread:content:"
 
-	statsTTL     = 60 * time.Second
-	dashboardTTL = 120 * time.Second
-	imagesTTL    = 300 * time.Second
-	threadTTL    = 300 * time.Second
+	threadTTL = 300 * time.Second
 )
 
 // LoadCachedRows 读取列表型缓存；json 反序列化后数字是 float64，
@@ -48,16 +48,6 @@ func LoadCachedMap(key string) (map[string]interface{}, bool) {
 		return row, true
 	}
 	return nil, false
-}
-
-// InvalidateStats 失效站点统计（今日/昨日/总帖/会员）。
-func InvalidateStats() {
-	Cache.Del(cacheKeyStats)
-}
-
-// InvalidateDashboard 失效首页看板与统计；任何影响“最新/热门/图片”的写入都要调用。
-func InvalidateDashboard() {
-	Cache.Del(cacheKeyStats, cacheKeyDashboard, cacheKeyDashThreads, cacheKeyDashReplies, cacheKeyDashHot, cacheKeyDashImages)
 }
 
 // InvalidateThread 失效单个主题的详情缓存。
