@@ -19,7 +19,7 @@ require (
 	github.com/tobycroft/gorose-pro v1.18.3
 	github.com/yangyin5127/go-xss v1.3.2
 	go.mongodb.org/mongo-driver/v2 v2.11.0
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 )
 
 require (
