@@ -205,12 +205,15 @@ type collectorThreadSnapshot struct {
 }
 
 type collectorThreadWriteResult struct {
-	Thread    collectorWriteStatus
-	Posts     []collectorWriteStatus
-	NeedIndex bool
-	Tid       int64
-	Title     string
-	Content   string
+	Thread     collectorWriteStatus
+	Posts      []collectorWriteStatus
+	NeedIndex  bool
+	Tid        int64
+	Title      string
+	Content    string
+	LocalFID   int64 // 本地板块 id，供事务提交后累加计数缓冲
+	PostsAdd   int64 // 本次新建的回复数（仅新建才计板块 posts）
+	ThreadsAdd int64 // 本次是否新建主题（1/0）
 }
 
 // EnsureTables 幂等创建采集器来源映射表，并补齐写入所需的少量扩展列。
@@ -340,6 +343,8 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 			result.addError("threads[%d] source_tid=%d: %v", i, item.SourceTID, err)
 			continue
 		}
+		// 事务已提交，此时累加板块计数缓冲，避免回滚导致计数虚高。
+		addForumCount(write.LocalFID, write.PostsAdd, write.ThreadsAdd)
 		result.Threads.record(write.Thread)
 		for _, postStatus := range write.Posts {
 			result.Posts.record(postStatus)
@@ -1205,9 +1210,9 @@ func collectorUpsertThread(tx *sql.Tx, item CollectorThread) (collectorThreadWri
 			return result, err
 		}
 		if !pidFound {
-			if _, err = tx.Exec("UPDATE "+forumTable+" SET posts = posts + 1 WHERE fid = ?", localFID); err != nil {
-				return result, err
-			}
+			// 板块计数不在事务内 UPDATE，避免同板块并发事务对共享计数行先读后写触发 1020；
+			// 改为返回增量，由调用方在事务提交成功后累加到进程内计数缓冲。
+			result.PostsAdd++
 			if postSnapshot.Position > 1 {
 				if _, err = tx.Exec("UPDATE "+collectorMemberCountTable+" SET replies = replies + 1 WHERE uid = ?", postAuthors[postSnapshot.Position]); err != nil {
 					return result, err
@@ -1224,9 +1229,8 @@ func collectorUpsertThread(tx *sql.Tx, item CollectorThread) (collectorThreadWri
 		}
 	}
 	if threadCreated {
-		if _, err = tx.Exec("UPDATE "+forumTable+" SET threads = threads + 1 WHERE fid = ?", localFID); err != nil {
-			return result, err
-		}
+		// 同上：板块计数走缓冲，事务内只保留成员计数（按 uid 分散，冲突概率极低）。
+		result.ThreadsAdd = 1
 		if _, err = tx.Exec("UPDATE "+collectorMemberCountTable+" SET threads = threads + 1 WHERE uid = ?", localAuthorUID); err != nil {
 			return result, err
 		}
@@ -1243,6 +1247,7 @@ func collectorUpsertThread(tx *sql.Tx, item CollectorThread) (collectorThreadWri
 	result.Tid = localTID
 	result.Title = snapshot.Title
 	result.Content = strings.Join(indexParts, "\n")
+	result.LocalFID = localFID
 	return result, nil
 }
 

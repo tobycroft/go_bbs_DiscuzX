@@ -13,6 +13,7 @@ import (
 
 // CollectorController 论坛端采集器批量写入接口。
 func CollectorController(route *gin.RouterGroup) {
+	forummodel.StartForumCountFlusher()
 	route.Use(BaseController.CollectorAuth())
 	route.POST("/ingest", ingest)
 }
