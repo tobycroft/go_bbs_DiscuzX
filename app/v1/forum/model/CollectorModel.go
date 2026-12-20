@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	neturl "net/url"
 	"path"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz/database"
 )
@@ -368,20 +370,88 @@ func collectorExecDB() (*sql.DB, error) {
 	return db, nil
 }
 
+// 事务重试参数：同一板块(fid)下不同主题并发写入 bbs_forum 计数时，
+// InnoDB RR 下先快照读再 UPDATE 会触发 1020（Record has changed since last read），
+// 1213（死锁）同属可安全重试的瞬时冲突。整个事务回滚后重试是幂等的，
+// 因为 collector 侧写入均为按 source map 的 upsert / 存在性判断，不会重复累加。
+const (
+	collectorTxMaxAttempts = 5
+	collectorTxBaseDelay   = 20 * time.Millisecond
+	collectorTxMaxDelay    = 400 * time.Millisecond
+)
+
+// isCollectorRetryableTxErr 判断是否为可安全重试的事务级瞬时错误。
+// 优先用驱动的结构化错误码，失败时回退到文本匹配（兼容被包装的错误）。
+func isCollectorRetryableTxErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	var me *mysql.MySQLError
+	if errors.As(err, &me) {
+		return me.Number == 1020 || me.Number == 1213
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "record has changed since last read") ||
+		strings.Contains(msg, "error 1020") ||
+		strings.Contains(msg, "deadlock") ||
+		strings.Contains(msg, "error 1213")
+}
+
+// collectorTxBackoff 指数退避 + 抖动，避免并发事务同步重试再次相撞。
+func collectorTxBackoff(attempt int) time.Duration {
+	d := collectorTxBaseDelay * time.Duration(1<<uint(attempt))
+	if d > collectorTxMaxDelay {
+		d = collectorTxMaxDelay
+	}
+	// ±50% 抖动
+	jitter := int64(d) / 2
+	if jitter > 0 {
+		d += time.Duration(rand.Int63n(jitter*2) - jitter)
+	}
+	if d > collectorTxMaxDelay {
+		d = collectorTxMaxDelay
+	}
+	if d < 0 {
+		d = collectorTxBaseDelay
+	}
+	return d
+}
+
+// collectorTxRetry 对可重试的事务冲突做指数退避重试。attempt 每次开一个全新事务；
+// 非冲突错误立即返回，冲突重试耗尽后返回最后一次错误。
+func collectorTxRetry(attempt func() error) error {
+	var lastErr error
+	for i := 0; i < collectorTxMaxAttempts; i++ {
+		if i > 0 {
+			time.Sleep(collectorTxBackoff(i - 1))
+		}
+		lastErr = attempt()
+		if lastErr == nil || !isCollectorRetryableTxErr(lastErr) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
 func collectorWithTx(fn func(*sql.Tx) error) error {
 	db, err := collectorExecDB()
 	if err != nil {
 		return err
 	}
-	tx, err := db.Begin()
-	if err != nil {
+	return collectorTxRetry(func() error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		err = fn(tx)
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err != nil {
+			_ = tx.Rollback()
+		}
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+	})
 }
 
 func collectorEnsureColumn(db *sql.DB, table, column, definition string) error {
