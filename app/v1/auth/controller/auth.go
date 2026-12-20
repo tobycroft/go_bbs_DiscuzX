@@ -11,6 +11,7 @@ import (
 	"main.go/app/v1/auth/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/ForumStatus"
+	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
 	"main.go/extend/AossCaptcha"
@@ -43,6 +44,10 @@ func captcha(c *gin.Context) {
 
 // register 注册
 func register(c *gin.Context) {
+	if !SystemParamModel.RegistrationEnabled() {
+		RET.Fail(c, 403, nil, "注册已关闭")
+		return
+	}
 	username, ok := Input.Post("username", c, false)
 	if !ok {
 		return
@@ -123,6 +128,10 @@ func login(c *gin.Context) {
 	}
 	uid := user["uid"]
 	uidInt, _ := strconv.ParseInt(fmt.Sprint(uid), 10, 64)
+	if !SystemParamModel.LoginEnabled() && !adminmodel.IsAdmin(uidInt) {
+		RET.Fail(c, 403, nil, "登录已关闭，仅管理员可登录")
+		return
+	}
 	if ForumStatus.Closed() && !adminmodel.IsAdmin(uidInt) {
 		RET.Fail(c, 403, nil, "论坛已关闭，仅管理员可登录")
 		return

@@ -75,6 +75,10 @@ const (
 	SiteKeyFooter   = "site_footer"
 	// SiteKeyTheme 全站默认界面风格：default=现行样式，classic=老版 Discuz 风格。
 	SiteKeyTheme = "site_theme"
+
+	// 注册 / 登录开关：缺省视为开启，兼容尚未写入这两个键的旧部署。
+	RegistrationKeyEnabled = "registration_enabled"
+	LoginKeyEnabled        = "login_enabled"
 )
 
 const (
@@ -166,6 +170,33 @@ func NormalizeSiteTheme(theme string) string {
 	}
 }
 
+// EnabledFlag 解析开关值；空值（未配置）视为开启，保持旧部署行为不变。
+func EnabledFlag(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// EnabledValue 把开关值归一为 "1"/"0"。
+func EnabledValue(enabled bool) string {
+	if enabled {
+		return "1"
+	}
+	return "0"
+}
+
+// RegistrationEnabled / LoginEnabled 供接口层直接判断，不依赖 SiteSettings 的 KV 快照。
+func RegistrationEnabled() bool {
+	return EnabledFlag(stringValue(Api_find_val(RegistrationKeyEnabled)))
+}
+
+func LoginEnabled() bool {
+	return EnabledFlag(stringValue(Api_find_val(LoginKeyEnabled)))
+}
+
 // SiteSettings 读取站点名称、Logo 与页脚；Logo 存 AOSS hash 时按 hash 现签临时地址。
 func SiteSettings() map[string]string {
 	kv := Api_KV()
@@ -181,11 +212,13 @@ func SiteSettings() map[string]string {
 		}
 	}
 	return map[string]string{
-		"site_name":      name,
-		"site_logo":      logo,
-		"site_logo_hash": logoHash,
-		"site_footer":    kv[SiteKeyFooter],
-		"site_theme":     NormalizeSiteTheme(kv[SiteKeyTheme]),
+		"site_name":            name,
+		"site_logo":            logo,
+		"site_logo_hash":       logoHash,
+		"site_footer":          kv[SiteKeyFooter],
+		"site_theme":           NormalizeSiteTheme(kv[SiteKeyTheme]),
+		"registration_enabled": EnabledValue(EnabledFlag(kv[RegistrationKeyEnabled])),
+		"login_enabled":        EnabledValue(EnabledFlag(kv[LoginKeyEnabled])),
 	}
 }
 

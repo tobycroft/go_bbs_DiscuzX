@@ -371,6 +371,23 @@ func SetForumClosed(closed bool) bool {
 	return ForumStatus.Set(closed) == nil
 }
 
+// AuthSettings 注册与登录开关状态，供后台面板回显。
+func AuthSettings() map[string]interface{} {
+	kv := SystemParamModel.Api_KV()
+	return map[string]interface{}{
+		"registration_enabled": SystemParamModel.EnabledFlag(kv[SystemParamModel.RegistrationKeyEnabled]),
+		"login_enabled":        SystemParamModel.EnabledFlag(kv[SystemParamModel.LoginKeyEnabled]),
+	}
+}
+
+// UpdateAuthSettings 保存注册与登录开关。
+func UpdateAuthSettings(registration, login bool) bool {
+	if err := SystemParamModel.Api_set_val(SystemParamModel.RegistrationKeyEnabled, SystemParamModel.EnabledValue(registration)); err != nil {
+		return false
+	}
+	return SystemParamModel.Api_set_val(SystemParamModel.LoginKeyEnabled, SystemParamModel.EnabledValue(login)) == nil
+}
+
 // SiteSettings 读取站点名称、Logo 与 Footer 配置。
 func SiteSettings() map[string]string {
 	return SystemParamModel.SiteSettings()

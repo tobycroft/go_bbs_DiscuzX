@@ -298,21 +298,21 @@ func updateSiteSettings(c *gin.Context) {
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")
 }
 
-// forumStatus 论坛开闭状态，供后台开关回显。
+// forumStatus 论坛开闭状态与注册/登录开关，供后台面板回显。
 func forumStatus(c *gin.Context) {
-	RET.Success(c, 0, map[string]interface{}{"closed": adminmodel.ForumClosed()}, nil)
+	out := map[string]interface{}{"closed": adminmodel.ForumClosed()}
+	for k, v := range adminmodel.AuthSettings() {
+		out[k] = v
+	}
+	RET.Success(c, 0, out, nil)
 }
 
 func updateForumStatus(c *gin.Context) {
-	raw := adminParam(c, "closed")
-	if raw == "" {
-		var body map[string]interface{}
-		if err := c.ShouldBindJSON(&body); err == nil {
-			if v, ok := body["closed"]; ok && v != nil {
-				raw = fmt.Sprint(v)
-			}
-		}
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
 	}
+	raw := adminBodyValue(c, body, "closed")
 	if raw == "" {
 		RET.Fail(c, 400, nil, "closed 参数错误")
 		return
@@ -327,11 +327,25 @@ func updateForumStatus(c *gin.Context) {
 		return
 	}
 	closed := raw == "1"
-	if !adminmodel.SetForumClosed(closed) {
+	// 未传的开关保持原值，避免老客户端一次性覆盖成关闭。
+	current := adminmodel.AuthSettings()
+	registration := current["registration_enabled"].(bool)
+	login := current["login_enabled"].(bool)
+	if v := adminBodyValue(c, body, "registration_enabled"); v != "" {
+		registration = adminBodyBool(v, registration)
+	}
+	if v := adminBodyValue(c, body, "login_enabled"); v != "" {
+		login = adminBodyBool(v, login)
+	}
+	if !adminmodel.SetForumClosed(closed) || !adminmodel.UpdateAuthSettings(registration, login) {
 		RET.Fail(c, 500, nil, "论坛状态保存失败")
 		return
 	}
-	RET.Success(c, 0, map[string]interface{}{"closed": closed}, "论坛状态已更新")
+	RET.Success(c, 0, map[string]interface{}{
+		"closed":               closed,
+		"registration_enabled": registration,
+		"login_enabled":        login,
+	}, "论坛状态已更新")
 }
 
 // forumLevels 后台读取全部版块的看帖/发帖/回帖等级门槛。
