@@ -68,5 +68,11 @@ func ThreadContentKey(tid int64, page, limit int) string {
 	return fmt.Sprintf("%s%d:%d:%d:%d", cacheThreadContentBase, tid, Cache.Counter(threadVersionKey(tid)), page, limit)
 }
 
+// ThreadAuthorContentKey 「只看楼主」正文缓存键：与完整楼层分开存储，
+// 但共用同一个 tid 版本号，Incr 后两种视图会一起失效。
+func ThreadAuthorContentKey(tid int64, page, limit int) string {
+	return fmt.Sprintf("%s%d:author:%d:%d:%d", cacheThreadContentBase, tid, Cache.Counter(threadVersionKey(tid)), page, limit)
+}
+
 // ThreadContentTTL 主题详情正文缓存时长（AOSS 临时地址有效期 24h，5 分钟足够安全）。
 const ThreadContentTTL = threadTTL

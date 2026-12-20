@@ -135,6 +135,35 @@ func Api_post_count(tid interface{}) int64 {
 	return n
 }
 
+// Api_posts_by_author 「只看楼主」楼层列表：只取指定作者的楼层，按真实 position 分页。
+func Api_posts_by_author(tid interface{}, authorUID interface{}, page, limit int) []map[string]interface{} {
+	if page < 1 {
+		page = 1
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := CommonModel.RawQuery(
+		"SELECT * FROM "+postTable+" WHERE tid = ? AND author_uid = ? ORDER BY position ASC LIMIT ? OFFSET ?",
+		tid, authorUID, limit, (page-1)*limit)
+	if err != nil {
+		Log.Dbrr(err, "Api_posts_by_author")
+		return nil
+	}
+	return rows
+}
+
+// Api_post_count_by_author 「只看楼主」楼层总数。
+func Api_post_count_by_author(tid interface{}, authorUID interface{}) int64 {
+	v, err := CommonModel.RawQueryValue(
+		"SELECT COUNT(*) FROM "+postTable+" WHERE tid = ? AND author_uid = ?", tid, authorUID)
+	if err != nil {
+		return 0
+	}
+	n, _ := ToInt64Export(v)
+	return n
+}
+
 // Api_post_fields 批量楼层正文（keyed by pid）
 func Api_post_fields(pids []interface{}) map[int64]map[string]interface{} {
 	if len(pids) == 0 {

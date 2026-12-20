@@ -17,6 +17,7 @@ func ThreadController(route *gin.RouterGroup) {
 	forummodel.EnsureRoleTables()
 	forummodel.EnsureForumSchema()
 	route.GET("/:tid/permission", threadPermission)
+	route.GET("/:tid/author-posts", threadAuthorPosts)
 	route.GET("/:tid", threadDetail)
 }
 
@@ -173,6 +174,115 @@ func threadDetail(c *gin.Context) {
 	}, nil)
 }
 
+// threadAuthorPosts 「只看楼主」独立接口：只返回楼主（主题作者）发的楼层，
+// 其他人的楼层与附件都不返回。权限校验与 threadDetail 完全一致，避免绕过限制。
+func threadAuthorPosts(c *gin.Context) {
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	page := 1
+	limit := 20
+	if n, e := strconv.Atoi(c.Query("page")); e == nil && n > 0 && n <= 10000 {
+		page = n
+	}
+	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 100 {
+		limit = n
+	}
+
+	thread := forummodel.Api_find_thread(tid)
+	if thread == nil {
+		RET.Fail(c, 404, nil, "主题不存在")
+		return
+	}
+	uid := requestUID(c)
+	fid, ok := forummodel.ToInt64Export(thread["fid"])
+	if !ok || fid <= 0 {
+		RET.Fail(c, 400, nil, "主题版块参数错误")
+		return
+	}
+	view, post, reply := forummodel.ForumLevels(fid)
+	required, allowed := forummodel.ForumAccessLevel(uid, fid)
+	_, canPost := forummodel.ForumReplyLevel(uid, fid)
+	if !allowed {
+		RET.Fail(c, 403, map[string]interface{}{
+			"tid": tid, "fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
+			"user_level": forummodel.UserLevel(uid), "can_access": false,
+		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		return
+	}
+	if !forummodel.CanViewThread(uid, thread) {
+		RET.Fail(c, 403, map[string]interface{}{"tid": tid}, "该主题尚未通过审核或已被拒绝")
+		return
+	}
+	if !forummodel.CanReadThread(uid, thread) {
+		readLevel, _ := forummodel.ToInt64Export(thread["read_level"])
+		RET.Fail(c, 403, map[string]interface{}{
+			"tid": tid, "read_level": readLevel, "user_level": forummodel.UserLevel(uid),
+		}, fmt.Sprintf("该主题需要 %d 级用户才能阅读", readLevel))
+		return
+	}
+
+	authorUID, ok := forummodel.ToInt64Export(thread["author_uid"])
+	if !ok || authorUID <= 0 {
+		RET.Fail(c, 400, nil, "主题作者参数错误")
+		return
+	}
+
+	// 与完整楼层视图分开缓存，但共用同一个 tid 版本号，写帖后一起失效。
+	content := threadContent{}
+	cacheKey := forummodel.ThreadAuthorContentKey(tid, page, limit)
+	if !Cache.GetJSON(cacheKey, &content) {
+		content = buildThreadContentFiltered(tid, page, limit, authorUID)
+		if len(content.Posts) > 0 {
+			Cache.SetJSON(cacheKey, content, forummodel.ThreadContentTTL)
+		}
+	}
+
+	onlyAuthor := false
+	if v, ok := forummodel.ToInt64Export(thread["only_author"]); ok && v == 1 {
+		onlyAuthor = true
+	}
+	// 「此帖仅作者可见」时，楼主自己的楼层本来就对所有读者可见，这里无需再裁剪。
+	canSeeOnlyAuthor := !onlyAuthor || forummodel.CanSeeOnlyAuthorContent(uid, thread)
+
+	threadOut := map[string]interface{}{
+		"tid":          thread["tid"],
+		"fid":          thread["fid"],
+		"typeid":       thread["typeid"],
+		"type_name":    thread["type_name"],
+		"title":        thread["title"],
+		"author_uid":   thread["author_uid"],
+		"author_name":  thread["author_name"],
+		"dateline":     thread["dateline"],
+		"lastpost":     thread["lastpost"],
+		"replies":      thread["replies"],
+		"views":        thread["views"],
+		"displayorder": thread["displayorder"],
+		"digest":       thread["digest"],
+		"is_poll":      thread["is_poll"],
+		"only_author":  onlyAuthor,
+		"content_html": content.ContentHTML,
+	}
+
+	RET.Success(c, 0, map[string]interface{}{
+		"thread":              threadOut,
+		"posts":               content.Posts,
+		"attachments":         content.Attachments,
+		"total":               content.Total,
+		"page":                page,
+		"pageCount":           (int(content.Total) + limit - 1) / limit,
+		"view_level":          view,
+		"post_level":          post,
+		"reply_level":         reply,
+		"user_level":          forummodel.UserLevel(uid),
+		"can_post":            canPost,
+		"only_author_visible": canSeeOnlyAuthor,
+		"author_only":         true,
+	}, nil)
+}
+
 // maskOnlyAuthorContent 按查看者裁剪「此帖仅作者可见」主题的楼层与附件：
 // 查看者自己的楼层（含首帖）保留，其余楼层正文清空并标记 hidden，对应附件一并移除。
 func maskOnlyAuthorContent(posts []map[string]interface{}, attaches []map[string]interface{}, uid int64) ([]map[string]interface{}, []map[string]interface{}) {
@@ -215,8 +325,18 @@ type threadContent struct {
 
 // buildThreadContent 组装主题正文、当前页楼层、附件，并把 AOSS 引用批量签成临时地址。
 func buildThreadContent(tid int64, page, limit int) threadContent {
+	return buildThreadContentFiltered(tid, page, limit, 0)
+}
+
+// buildThreadContentFiltered authorUID > 0 时只取该作者的楼层（只看楼主），
+// 同时把附件收敛到可见楼层，避免泄露其他人的附件。
+func buildThreadContentFiltered(tid int64, page, limit int, authorUID int64) threadContent {
 	total := forummodel.Api_post_count(tid)
 	posts := forummodel.Api_posts(tid, page, limit)
+	if authorUID > 0 {
+		total = forummodel.Api_post_count_by_author(tid, authorUID)
+		posts = forummodel.Api_posts_by_author(tid, authorUID, page, limit)
+	}
 
 	// 楼层正文
 	pids := make([]interface{}, 0, len(posts))
@@ -241,6 +361,9 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 		}
 	}
 	attaches := forummodel.Api_attachments(tid)
+	if authorUID > 0 {
+		attaches = filterAttachmentsByPosts(attaches, posts)
+	}
 	for _, a := range attaches {
 		h, _ := a["aoss_md5"].(string)
 		bucket, _ := a["aoss_bucket"].(string)
@@ -308,4 +431,23 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 		contentHTML, _ = rewriter(tf["content_html"]).(string)
 	}
 	return threadContent{ContentHTML: contentHTML, Posts: postList, Attachments: attachList, Total: total}
+}
+
+// filterAttachmentsByPosts 只保留挂在可见楼层上的附件；pid 缺失或为 0 的附件一律丢弃。
+func filterAttachmentsByPosts(attaches, posts []map[string]interface{}) []map[string]interface{} {
+	visible := make(map[int64]bool, len(posts))
+	for _, p := range posts {
+		pid, _ := forummodel.ToInt64Export(p["pid"])
+		if pid > 0 {
+			visible[pid] = true
+		}
+	}
+	out := make([]map[string]interface{}, 0, len(attaches))
+	for _, a := range attaches {
+		pid, _ := forummodel.ToInt64Export(a["pid"])
+		if visible[pid] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
