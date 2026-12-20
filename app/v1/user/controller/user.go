@@ -25,6 +25,9 @@ func UserController(route *gin.RouterGroup) {
 	route.GET("/:uid/threads", space)
 	// 帖子页作者卡异步补数据：一次批量查多个作者的主题/帖子数、积分与等级
 	route.GET("/stats/:uids", statsBatch)
+	// 原子化用户卡片：按 uid 独立缓存（Redis 优先），命中即取、未命中回源 MySQL。
+	// 返回字段与 stats 兼容并额外含 username/group_name/avatar_url，前端一次补全作者卡。
+	route.GET("/cards/:uids", cardsBatch)
 
 	// 以下需要登录态
 	authed := route.Group("", BaseController.LoginedController())
@@ -120,7 +123,6 @@ func info(c *gin.Context) {
 	RET.Success(c, 0, u, nil)
 }
 
-
 func toInt64(v interface{}) (int64, bool) {
 	switch x := v.(type) {
 	case int64:
@@ -209,6 +211,9 @@ func updateProfile(c *gin.Context) {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
+	if len(data) > 0 {
+		usermodel.InvalidateUserCard(uid)
+	}
 	if hasTheme {
 		theme = strings.ToLower(strings.TrimSpace(theme))
 		if theme != "" && theme != "default" && theme != "classic" {
@@ -243,6 +248,7 @@ func avatar(c *gin.Context) {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
+	usermodel.InvalidateUserCard(uid)
 	RET.Success(c, 0, map[string]interface{}{"avatar_url": AossTempUrl.GetAvatar(str(hash), str(url))}, "头像已更新")
 }
 
@@ -558,6 +564,31 @@ func InputToStr(v interface{}) string {
 func queryInt(c *gin.Context, key string) int64 {
 	n, _ := strconv.ParseInt(c.Query(key), 10, 64)
 	return n
+}
+
+// cardsBatch 原子化用户卡片接口：uids 逗号分隔（最多 50 个）。
+// 每个 uid 独立缓存，命中走 Redis，未命中批量回源 MySQL 后写缓存。
+func cardsBatch(c *gin.Context) {
+	uids := parseUIDsParam(c.Param("uids"), 50)
+	RET.Success(c, 0, usermodel.LoadUserCards(uids), nil)
+}
+
+// parseUIDsParam 解析逗号分隔 uid，去重、过滤非法值、限制数量。
+func parseUIDsParam(raw string, max int) []int64 {
+	uids := make([]int64, 0, max)
+	seen := make(map[int64]bool, max)
+	for _, part := range strings.Split(raw, ",") {
+		uid, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+		if err != nil || uid <= 0 || seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		uids = append(uids, uid)
+		if len(uids) >= max {
+			break
+		}
+	}
+	return uids
 }
 
 // statsBatch 帖子页作者信息卡使用：uids 逗号分隔（最多 50 个）。

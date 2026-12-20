@@ -238,6 +238,21 @@ func DashboardSettings() map[string]interface{} {
 	return out
 }
 
+// UserCacheSettings 读取用户信息缓存配置（秒）。
+func UserCacheSettings() map[string]interface{} {
+	return map[string]interface{}{
+		SystemParamModel.UserCacheKeyTTL: SystemParamModel.UserCacheTTL(),
+	}
+}
+
+// UpdateUserCacheSettings 校验并写入用户信息缓存时长（0~604800 秒，0=关闭缓存）。
+func UpdateUserCacheSettings(ttl int) bool {
+	if ttl < SystemParamModel.UserCacheTTLMin || ttl > SystemParamModel.UserCacheTTLMax {
+		return false
+	}
+	return SystemParamModel.Api_set_val(SystemParamModel.UserCacheKeyTTL, strconv.Itoa(ttl)) == nil
+}
+
 // UpdateDashboardSettings 校验并写入四项数量配置（1~50）、来源板块与刷新间隔（5~86400 秒）。
 func UpdateDashboardSettings(values map[string]int, sourceFids []int64, refreshInterval int) bool {
 	for _, key := range dashboardKeys {

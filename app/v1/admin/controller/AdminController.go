@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	adminmodel "main.go/app/v1/admin/model"
 	forummodel "main.go/app/v1/forum/model"
+	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/tuuz/RET"
@@ -27,6 +28,9 @@ func AdminController(route *gin.RouterGroup) {
 		authed.DELETE("/roles", revokeRole)
 		authed.GET("/dashboard-settings", dashboardSettings)
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
+		authed.GET("/user-cache-settings", userCacheSettings)
+		authed.PUT("/user-cache-settings", updateUserCacheSettings)
+		authed.POST("/user-cache-clear", clearUserCache)
 		authed.GET("/dashboard-refresh", dashboardRefreshStatus)
 		authed.POST("/dashboard-refresh", dashboardRefreshNow)
 		authed.GET("/site-settings", siteSettings)
@@ -87,6 +91,7 @@ func adjustCredits(c *gin.Context) {
 		RET.Fail(c, 500, nil, "操作失败")
 		return
 	}
+	usermodel.InvalidateUserCard(uid)
 	RET.Success(c, 0, adminmodel.LevelInfo(credits), "积分已调整")
 }
 
@@ -145,6 +150,33 @@ func revokeRole(c *gin.Context) {
 
 func dashboardSettings(c *gin.Context) {
 	RET.Success(c, 0, adminmodel.DashboardSettings(), nil)
+}
+
+// userCacheSettings 读取用户信息缓存配置。
+func userCacheSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.UserCacheSettings(), nil)
+}
+
+// updateUserCacheSettings 保存用户信息缓存时长；保存后立即刷新进程内 TTL 缓存。
+func updateUserCacheSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	raw := adminBodyValue(c, body, SystemParamModel.UserCacheKeyTTL)
+	ttl, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || !adminmodel.UpdateUserCacheSettings(ttl) {
+		RET.Fail(c, 400, nil, "缓存时长需为 0~604800 秒（0=关闭缓存）")
+		return
+	}
+	usermodel.RefreshUserCacheTTL()
+	RET.Success(c, 0, adminmodel.UserCacheSettings(), "用户信息缓存设置已保存")
+}
+
+// clearUserCache 递增缓存代际，一次性让全部用户卡片缓存失效。
+func clearUserCache(c *gin.Context) {
+	usermodel.ClearAllUserCards()
+	RET.Success(c, 0, nil, "用户缓存已清空")
 }
 
 func updateDashboardSettings(c *gin.Context) {

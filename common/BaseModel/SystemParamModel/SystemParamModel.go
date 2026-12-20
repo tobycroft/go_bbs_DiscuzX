@@ -65,6 +65,8 @@ const (
 	DashboardKeySourceFids = "dashboard_source_fids"
 	// DashboardKeyRefreshInterval 首页看板后台定时刷新间隔（秒）；缺省 60，合法范围 5~86400。
 	DashboardKeyRefreshInterval = "dashboard_refresh_interval"
+	// UserCacheKeyTTL 用户信息缓存时长（秒）；缺省 300，合法范围 0~604800，0=关闭缓存。
+	UserCacheKeyTTL = "user_cache_ttl"
 
 	// SiteKeyName / SiteKeyLogo / SiteKeyLogoHash / SiteKeyFooter 站点名称、Logo 与页脚。
 	SiteKeyName     = "site_name"
@@ -127,6 +129,31 @@ func DashboardRefreshInterval() int {
 		}
 	}
 	return NormalizeDashboardRefreshInterval(n)
+}
+
+const (
+	UserCacheTTLDefault = 300
+	UserCacheTTLMin     = 0      // 0 表示关闭缓存，用户信息每次回源 MySQL
+	UserCacheTTLMax     = 604800 // 7 天
+)
+
+// NormalizeUserCacheTTL 校验用户信息缓存时长（秒），非法或越界回退默认值。
+func NormalizeUserCacheTTL(v int) int {
+	if v < UserCacheTTLMin || v > UserCacheTTLMax {
+		return UserCacheTTLDefault
+	}
+	return v
+}
+
+// UserCacheTTL 读取后台配置的用户信息缓存时长（秒），已 clamp 到合法范围。
+func UserCacheTTL() int {
+	n := UserCacheTTLDefault
+	if raw := Api_find_val(UserCacheKeyTTL); raw != nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(fmt.Sprint(raw))); err == nil {
+			n = v
+		}
+	}
+	return NormalizeUserCacheTTL(n)
 }
 
 // NormalizeSiteTheme 校验界面风格键；空值或未知值回退默认风格。

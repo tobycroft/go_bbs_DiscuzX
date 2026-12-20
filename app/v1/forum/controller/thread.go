@@ -5,13 +5,11 @@ import (
 	"strconv"
 
 	"github.com/gin-gonic/gin"
-	authmodel "main.go/app/v1/auth/model"
 	forummodel "main.go/app/v1/forum/model"
 	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/extend/AossTempUrl"
 	"main.go/extend/Cache"
-	"main.go/tuuz"
 	"main.go/tuuz/RET"
 )
 
@@ -222,14 +220,13 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 
 	// 楼层正文
 	pids := make([]interface{}, 0, len(posts))
-	uids := map[int64]bool{}
 	for _, p := range posts {
 		pids = append(pids, p["pid"])
-		if uid, ok := forummodel.ToInt64Export(p["author_uid"]); ok {
-			uids[uid] = true
-		}
 	}
 	fields := forummodel.Api_post_fields(pids)
+
+	// 作者信息改为前端按 uid 异步调 /user/cards/:uids 补全（独立缓存、可配 TTL）。
+	// 帖子接口只带 uid + 冗余 author_name 供首屏显示，不再逐楼层查 member/profile。
 
 	// 整帖图片一次性批量签发：主题正文 + 当前页所有楼层正文 + 附件，
 	// 只发一次（或按 100 张分批）AOSS 请求，避免逐张图片串行签发。
@@ -250,23 +247,6 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 		refs = append(refs, AossTempUrl.Ref{Bucket: bucket, Hash: h})
 	}
 	signer := AossTempUrl.SignerFor(AossTempUrl.SignMany(refs))
-
-	// 作者信息（头像/用户名/组）
-	authors := map[int64]map[string]interface{}{}
-	if len(uids) > 0 {
-		uidsList := make([]interface{}, 0, len(uids))
-		for u := range uids {
-			uidsList = append(uidsList, u)
-		}
-		db := tuuz.Db().Table("bbs_member")
-		db.WhereIn("uid", uidsList)
-		members, _ := db.Get()
-		for _, m := range members {
-			if u, ok := forummodel.ToInt64Export(m["uid"]); ok {
-				authors[u] = m
-			}
-		}
-	}
 
 	// 附件 → 批量签好的临时地址
 	attachList := make([]map[string]interface{}, 0, len(attaches))
@@ -295,7 +275,6 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 	postList := make([]map[string]interface{}, 0, len(posts))
 	for _, p := range posts {
 		pid, _ := forummodel.ToInt64Export(p["pid"])
-		authorUid, _ := forummodel.ToInt64Export(p["author_uid"])
 		f := fields[pid]
 		item := map[string]interface{}{
 			"pid":         p["pid"],
@@ -314,25 +293,11 @@ func buildThreadContent(tid int64, page, limit int) threadContent {
 				return ""
 			}()),
 		}
-		if a := authors[authorUid]; a != nil {
-			avHash, avURL := "", ""
-			if prof := authmodel.ProfileFind(a["uid"]); prof != nil {
-				avHash, _ = prof["avatar_hash"].(string)
-				avURL, _ = prof["avatar_url"].(string)
-			}
-			item["author"] = map[string]interface{}{
-				"uid":        a["uid"],
-				"username":   a["username"],
-				"group_name": a["group_name"],
-				"credits":    a["credits"],
-				"avatar_url": AossTempUrl.GetAvatar(avHash, avURL),
-			}
-		} else {
-			item["author"] = map[string]interface{}{
-				"uid":        p["author_uid"],
-				"username":   p["author_name"],
-				"avatar_url": "",
-			}
+		// 只带 uid 与冗余用户名供首屏渲染；头像/组/积分/等级/计数由前端调
+		// /user/cards/:uids 异步补全，作者数据因此可独立缓存并配置 TTL。
+		item["author"] = map[string]interface{}{
+			"uid":      p["author_uid"],
+			"username": p["author_name"],
 		}
 		postList = append(postList, item)
 	}
