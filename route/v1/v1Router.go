@@ -15,8 +15,9 @@ func V1Router(route *gin.RouterGroup) {
 	// 认证（公开）
 	authcontroller.AuthController(route.Group("auth"))
 
-	// 论坛（公开读）
+	// 论坛（公开读 + 已读游标写入）
 	forumcontroller.ForumController(route.Group("forum"))
+	forumcontroller.ForumReadController(route.Group("forum"))
 	forumcontroller.SearchController(route.Group("search"))
 
 	// 采集器批量写入（共享令牌鉴权）

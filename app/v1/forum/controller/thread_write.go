@@ -121,6 +121,8 @@ func create(c *gin.Context) {
 		echo = "发布成功，等待管理员审核"
 	}
 	forummodel.ScheduleDashboardRefresh()
+	// 自己发的帖不算「别人发的新帖」，直接把本人的已读游标推到最新。
+	forummodel.MarkForumRead(uid, f)
 	RET.Success(c, 0, map[string]interface{}{"tid": tid, "audit_status": auditStatus}, echo)
 }
 

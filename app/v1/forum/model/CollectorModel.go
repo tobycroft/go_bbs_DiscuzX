@@ -345,6 +345,10 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 		}
 		// 事务已提交，此时累加板块计数缓冲，避免回滚导致计数虚高。
 		addForumCount(write.LocalFID, write.PostsAdd, write.ThreadsAdd)
+		// 新到主题触发版块「有新帖」提示；仅更新已有主题的回复不算。
+		if write.Thread == collectorCreated {
+			MarkForumNewThread(write.LocalFID)
+		}
 		result.Threads.record(write.Thread)
 		for _, postStatus := range write.Posts {
 			result.Posts.record(postStatus)

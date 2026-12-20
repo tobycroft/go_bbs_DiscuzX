@@ -240,6 +240,8 @@ func Tx_create_thread(uid, authorName, fid, typeid interface{}, typeName, title,
 		return 0, err
 	}
 	IndexThread(tid, title, contentText)
+	// 只有真正新建主题才触发版块「有新帖」提示，回复不调用。
+	MarkForumNewThread(statInt(fid))
 	return tid, nil
 }
 

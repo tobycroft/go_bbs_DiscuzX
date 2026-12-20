@@ -3,6 +3,7 @@ package Cache
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,6 +31,9 @@ var (
 	local        sync.Map // key -> entry
 	counts       sync.Map // key -> int64
 	degradeUntil atomic.Int64
+
+	hashMu    sync.Mutex
+	hashLocal = map[string]map[string]int64{} // key -> field -> 整数值
 )
 
 const degradeWindow = 30 * time.Second
@@ -196,4 +200,98 @@ func Counter(key string) int64 {
 		return v.(int64)
 	}
 	return 0
+}
+
+// ---------- Hash 整数读写：版块新帖版本 / 每人已读游标 ----------
+
+func rememberHash(key, field string, value int64) {
+	hashMu.Lock()
+	defer hashMu.Unlock()
+	m, ok := hashLocal[key]
+	if !ok {
+		m = map[string]int64{}
+		hashLocal[key] = m
+	}
+	m[field] = value
+}
+
+func localHashIncr(key, field string) int64 {
+	hashMu.Lock()
+	defer hashMu.Unlock()
+	m, ok := hashLocal[key]
+	if !ok {
+		m = map[string]int64{}
+		hashLocal[key] = m
+	}
+	m[field]++
+	return m[field]
+}
+
+func localHashGet(key, field string) int64 {
+	hashMu.Lock()
+	defer hashMu.Unlock()
+	return hashLocal[key][field]
+}
+
+// HashIncr 对 hash 字段自增；Redis 不可用时退化为进程内计数。
+func HashIncr(key, field string) int64 {
+	if redisOK() {
+		n, err := Redis.Hash_field_incr(key, field, int64(1))
+		if err == nil {
+			rememberHash(key, field, n)
+			return n
+		}
+		markDegrade()
+	}
+	return localHashIncr(key, field)
+}
+
+// HashSetInt 写入 hash 整数字段。
+func HashSetInt(key, field string, value int64) {
+	rememberHash(key, field, value)
+	if redisOK() {
+		if err := Redis.Hash_set(key, field, value); err != nil {
+			markDegrade()
+		}
+	}
+}
+
+// HashGetInt 读取 hash 整数字段，不存在返回 0。
+func HashGetInt(key, field string) int64 {
+	if redisOK() {
+		v, err := Redis.Hash_get_field(key, field)
+		if err == nil {
+			if n, e := strconv.ParseInt(v, 10, 64); e == nil {
+				rememberHash(key, field, n)
+				return n
+			}
+		} else if !errors.Is(err, redis.Nil) {
+			markDegrade()
+		}
+	}
+	return localHashGet(key, field)
+}
+
+// HashGetAllInt 读取整个 hash 的整数值；未命中或 Redis 不可用时回退进程内副本。
+func HashGetAllInt(key string) map[string]int64 {
+	out := map[string]int64{}
+	if redisOK() {
+		values, err := Redis.Hash_get_all_int64(key)
+		if err == nil {
+			for field, n := range values {
+				out[field] = n
+				rememberHash(key, field, n)
+			}
+			return out
+		}
+		markDegrade()
+	}
+	hashMu.Lock()
+	defer hashMu.Unlock()
+	for field, n := range hashLocal[key] {
+		if _, ok := out[field]; !ok {
+			out[field] = n
+		}
+	}
+	return out
 }

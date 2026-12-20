@@ -27,6 +27,23 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/:fid/threads", threads)
 }
 
+// ForumReadController 已读游标写入（登录态）。单独分组，避免把公开读路由加上鉴权。
+func ForumReadController(route *gin.RouterGroup) {
+	route.Use(BaseController.LoginedController())
+	route.POST("/:fid/read", markForumRead)
+}
+
+// markForumRead 把当前用户在该版块的已读版本推到最新版本。
+func markForumRead(c *gin.Context) {
+	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
+	if err != nil || fid <= 0 {
+		RET.Fail(c, 400, nil, "fid 参数错误")
+		return
+	}
+	model.MarkForumRead(BaseController.CurrentUID(c), fid)
+	RET.Success(c, 0, nil, nil)
+}
+
 // SearchController 全文搜索（全站 + 版块内）
 func SearchController(route *gin.RouterGroup) {
 	model.EnsureSearchTables()
@@ -65,18 +82,21 @@ func searchAll(c *gin.Context) {
 func tree(c *gin.Context) {
 	list := model.Api_tree()
 	uid := BaseController.AuthUID(c)
+	versions := model.ForumNewThreadVersions()
+	seen := model.ForumReadVersions(uid)
 	for _, group := range list {
 		if forums, ok := group["forums"].([]map[string]interface{}); ok {
 			for _, forum := range forums {
-				decorateForumLevel(forum, uid)
+				decorateForumLevel(forum, uid, versions, seen)
 			}
 		}
 	}
 	RET.Success(c, 0, list, nil)
 }
 
-// decorateForumLevel 给版块树补充等级门槛与访问/发帖权限，供前端展示锁定状态；真正鉴权在详情/列表接口。
-func decorateForumLevel(forum map[string]interface{}, uid int64) {
+// decorateForumLevel 给版块树补充等级门槛、访问/发帖权限与「有新帖」标记；
+// 真正鉴权在详情/列表接口。子版块有新帖时父容器也亮标。
+func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen map[string]int64) {
 	if forum == nil {
 		return
 	}
@@ -93,9 +113,13 @@ func decorateForumLevel(forum map[string]interface{}, uid int64) {
 	forum["reply_level"] = reply
 	forum["can_access"] = canAccess
 	forum["can_post"] = canPost
+	forum["has_new_threads"] = model.ForumHasNewThread(fid, versions, seen)
 	if subs, ok := forum["subforums"].([]map[string]interface{}); ok {
 		for _, sub := range subs {
-			decorateForumLevel(sub, uid)
+			decorateForumLevel(sub, uid, versions, seen)
+			if sub["has_new_threads"] == true {
+				forum["has_new_threads"] = true
+			}
 		}
 	}
 }
@@ -169,6 +193,7 @@ func detail(c *gin.Context) {
 		RET.Fail(c, 403, forum, message)
 		return
 	}
+	decorateForumLevel(forum, uid, model.ForumNewThreadVersions(), model.ForumReadVersions(uid))
 	forum["types"] = model.Api_types(fid)
 	RET.Success(c, 0, forum, nil)
 }

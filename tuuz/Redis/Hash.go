@@ -3,6 +3,8 @@ package Redis
 import (
 	"context"
 	"errors"
+	"strconv"
+
 	"github.com/tobycroft/gorose-pro"
 	"main.go/config/app_conf"
 	"main.go/tuuz"
@@ -72,6 +74,21 @@ func Hash_get_all(key string) (map[string]string, error) {
 		return nil, errors.New("empty")
 	}
 	return data, err
+}
+
+// Hash_get_all_int64 读取整个 hash 并直接解析为整数，空 hash 正常返回空 map。
+func Hash_get_all_int64(key string) (map[string]int64, error) {
+	values, err := goredis.HGetAll(context.Background(), app_conf.Project+":"+key).Result()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int64, len(values))
+	for field, value := range values {
+		if n, e := strconv.ParseInt(value, 10, 64); e == nil {
+			out[field] = n
+		}
+	}
+	return out, nil
 }
 
 func Hash_get_struct(key string, model_struct_pointer any) error {
