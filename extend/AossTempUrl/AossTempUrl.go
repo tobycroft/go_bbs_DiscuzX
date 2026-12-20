@@ -105,11 +105,16 @@ func GetWithBucket(hash, bucket string) string {
 	return ""
 }
 
+// avatarCacheScope 头像签名缓存的独立命名空间。
+// 头像签名 TTL 跟随用户缓存配置（短），正文图片用全局默认 TTL（长），两者必须隔离：
+// 共用 key 时，正文图片签发会命中头像写入的短 TTL URL，进而在缓存到期前提前失效。
+const avatarCacheScope = "avatar|"
+
 func cacheKey(bucket, hash string) string {
 	return strings.ToLower(strings.TrimSpace(bucket)) + "|" + strings.ToLower(strings.TrimSpace(hash))
 }
 
-// cachedURL 读取签好的临时地址；有效期已由缓存 TTL 控制（签名时长 - 10 分钟）。
+// cachedURL 读取签好的临时地址；有效期由写入方的缓存 TTL 保证（始终短于签名有效期）。
 // 走 Redis + 进程内缓存，重启后不用重新向 AOSS 换取地址。
 func cachedURL(key string) string {
 	u, ok := Cache.GetString(cacheURLKey + key)
@@ -119,26 +124,27 @@ func cachedURL(key string) string {
 	return u
 }
 
-func storeURL(key, u string) {
-	keep := ttl() - 600
-	if keep < 60 {
-		keep = 60
+// storeURLWithKeep 按指定时长缓存签名 URL；调用方保证 keep 短于签名有效期。
+func storeURLWithKeep(key, u string, keep int) {
+	if keep < 30 {
+		keep = 30
 	}
 	Cache.SetString(cacheURLKey+key, u, time.Duration(keep)*time.Second)
 }
 
-func sign(hash, bucket string) string {
-	key := cacheKey(bucket, hash)
-	if u := cachedURL(key); u != "" {
-		return u
-	}
+func storeURL(key, u string) {
+	storeURLWithKeep(key, u, ttl()-600)
+}
+
+// requestTempURL 向 AOSS 换取临时地址，不含缓存逻辑；signTTL 为签名有效秒数。
+func requestTempURL(hash, bucket string, signTTL int) string {
 	if app_conf.AossSecret == "" {
 		return ""
 	}
 
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	fields := map[string]string{"hash": hash, "ttl": strconv.Itoa(ttl())}
+	fields := map[string]string{"hash": hash, "ttl": strconv.Itoa(signTTL)}
 	if strings.TrimSpace(bucket) != "" {
 		fields["bucket"] = bucket
 	}
@@ -182,11 +188,58 @@ func sign(hash, bucket string) string {
 	if u == "" {
 		u = ret.Data.Url
 	}
+	return u
+}
+
+// sign 按项目默认 TTL 签发（正文图片等），缓存到签名过期前 10 分钟。
+func sign(hash, bucket string) string {
+	key := cacheKey(bucket, hash)
+	if u := cachedURL(key); u != "" {
+		return u
+	}
+	u := requestTempURL(hash, bucket, ttl())
 	if u == "" {
 		return ""
 	}
 	storeURL(key, u)
 	return u
+}
+
+// GetAvatarWithTTL 按指定签名有效期签发头像临时地址，供用户卡片使用。
+// 缓存时长 = signTTL - 60s：缓存期内 URL 始终有效，正好晚 60s 失效，
+// 与「用户信息缓存失效一分钟后头像也失效」的语义一致；独立命名空间避免与正文长 TTL 签名串味。
+func GetAvatarWithTTL(hash, avatarURL string, signTTL int) string {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	if hash == "" || hash == "0" {
+		return ""
+	}
+	if signTTL < 90 {
+		signTTL = 90 // 保证缓存 30s 内签名仍有效
+	}
+	bucket := bucketFromAttachmentURL(avatarURL)
+	if bucket == "" {
+		bucket = app_conf.AossBucketAvatar
+	}
+	key := avatarCacheScope + cacheKey(bucket, hash)
+	if u := cachedURL(key); u != "" {
+		return u
+	}
+	if u := requestTempURL(hash, bucket, signTTL); u != "" {
+		storeURLWithKeep(key, u, signTTL-60)
+		return u
+	}
+	// 历史头像地址里的 bucket 段未必等于 AOSS 存储 bucket，回退默认 bucket。
+	if strings.TrimSpace(bucket) != "" {
+		fallbackKey := avatarCacheScope + cacheKey("", hash)
+		if u := cachedURL(fallbackKey); u != "" {
+			return u
+		}
+		if u := requestTempURL(hash, "", signTTL); u != "" {
+			storeURLWithKeep(fallbackKey, u, signTTL-60)
+			return u
+		}
+	}
+	return ""
 }
 
 // 富文本正文里只保存 aoss://<bucket>/<md5> 引用，不保存写死的永久地址或带签名的临时地址。

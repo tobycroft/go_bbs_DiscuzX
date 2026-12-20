@@ -17,8 +17,9 @@ import (
 // UserCardModel 帖子页作者卡片的原子化数据源：按 uid 独立缓存，
 // 命中走 Redis（Cache 自动降级本地），未命中回源 MySQL 并写缓存。
 //
-// 缓存里只存原始字段（含头像 hash），头像临时地址在输出时现签，
-// 避免把 24h 有效的签名 URL 固化进长 TTL 缓存后过期失效。
+// 缓存里只存原始字段（含头像 hash），头像临时地址在输出时现签。
+// 头像签名 TTL 跟随用户缓存时长（+60s 缓冲）：缓存期内头像一定有效，
+// 缓存失效 60s 后头像也随之失效，不用生成 24h 的长签名地址。
 const (
 	userCardCacheBase = "user:card:"
 	userCardEpochKey  = "user:card:epoch"
@@ -67,6 +68,18 @@ func RefreshUserCacheTTL() {
 	userTTLChecked.Store(0)
 }
 
+// avatarTTLBuffer 头像签名比用户缓存多活的缓冲秒数。
+const avatarTTLBuffer = 60
+
+// avatarTTLFor 头像签名有效期 = 用户缓存时长 + 缓冲。
+// 关闭缓存（ttl=0）时回退默认值，避免签发极短地址。
+func avatarTTLFor(cacheTTL int) int {
+	if cacheTTL <= 0 {
+		cacheTTL = SystemParamModel.UserCacheTTLDefault
+	}
+	return cacheTTL + avatarTTLBuffer
+}
+
 // InvalidateUserCard 失效单个用户卡片缓存（资料/头像/积分/等级变更时调用）。
 func InvalidateUserCard(uid int64) {
 	if uid > 0 {
@@ -82,6 +95,7 @@ func LoadUserCards(uids []int64) map[string]map[string]interface{} {
 		return out
 	}
 	ttl := userCacheTTL()
+	avatarTTL := avatarTTLFor(ttl)
 	missing := make([]int64, 0, len(uids))
 	for _, uid := range uids {
 		if uid <= 0 {
@@ -89,14 +103,14 @@ func LoadUserCards(uids []int64) map[string]map[string]interface{} {
 		}
 		var card UserCard
 		if ttl > 0 && Cache.GetJSON(userCardKey(uid), &card) {
-			out[strconv.FormatInt(uid, 10)] = card.Public()
+			out[strconv.FormatInt(uid, 10)] = card.Public(avatarTTL)
 		} else {
 			missing = append(missing, uid)
 		}
 	}
 	if len(missing) > 0 {
 		for _, card := range loadCardsFromDB(missing) {
-			out[strconv.FormatInt(card.UID, 10)] = card.Public()
+			out[strconv.FormatInt(card.UID, 10)] = card.Public(avatarTTL)
 			if ttl > 0 {
 				Cache.SetJSON(userCardKey(card.UID), card, time.Duration(ttl)*time.Second)
 			}
@@ -105,8 +119,8 @@ func LoadUserCards(uids []int64) map[string]map[string]interface{} {
 	return out
 }
 
-// Public 输出给前端：头像现签临时地址，等级由积分现算，避免缓存里固化会过期的数据。
-func (c UserCard) Public() map[string]interface{} {
+// Public 输出给前端：头像按传入 TTL 现签临时地址，等级由积分现算，避免缓存里固化会过期的数据。
+func (c UserCard) Public(avatarTTL int) map[string]interface{} {
 	level := adminmodel.LevelInfo(c.Credits)
 	group := c.GroupName
 	if group == "" {
@@ -118,7 +132,7 @@ func (c UserCard) Public() map[string]interface{} {
 		"username":       c.Username,
 		"group_name":     group,
 		"credits":        c.Credits,
-		"avatar_url":     AossTempUrl.GetAvatar(c.AvatarHash, c.AvatarURL),
+		"avatar_url":     AossTempUrl.GetAvatarWithTTL(c.AvatarHash, c.AvatarURL, avatarTTL),
 		"threads":        c.Threads,
 		"posts":          c.Posts,
 		"replies":        c.Replies,

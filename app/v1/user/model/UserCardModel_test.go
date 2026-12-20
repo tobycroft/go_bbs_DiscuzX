@@ -16,7 +16,7 @@ func TestUserCardPublic(t *testing.T) {
 		Posts:     30,
 		Replies:   23,
 	}
-	pub := card.Public()
+	pub := card.Public(360)
 
 	if pub["uid"] != int64(123) {
 		t.Errorf("uid: got %v", pub["uid"])
@@ -75,6 +75,28 @@ func TestToInt64Ok(t *testing.T) {
 	}
 }
 
+// 头像签名有效期 = 用户缓存时长 + 60s 缓冲；关闭缓存回退默认值。
+func TestAvatarTTLFor(t *testing.T) {
+	cases := []struct {
+		cacheTTL int
+		want     int
+	}{
+		{600, 660}, // 用户缓存 10 分钟 -> 头像签 11 分钟
+		{300, 360},
+		{0, 300 + avatarTTLBuffer}, // 关闭缓存回退默认
+		{-5, 300 + avatarTTLBuffer},
+	}
+	for _, c := range cases {
+		if got := avatarTTLFor(c.cacheTTL); got != c.want {
+			t.Errorf("avatarTTLFor(%d) = %d, want %d", c.cacheTTL, got, c.want)
+		}
+	}
+	// 头像签名必须比缓存多活，且在签发函数下限（90s）之上
+	if avatarTTLFor(30) <= 30 {
+		t.Error("头像签名有效期必须大于用户缓存时长")
+	}
+}
+
 func TestUserCardJSONRoundTrip(t *testing.T) {
 	// 验证缓存序列化/反序列化的字段完整性（头像存 hash，输出时现签）。
 	card := UserCard{UID: 9, Username: "bob", AvatarHash: "abc123", Credits: 99, Posts: 1}
@@ -82,7 +104,7 @@ func TestUserCardJSONRoundTrip(t *testing.T) {
 	if s != "9" {
 		t.Fatalf("uid 字符串化失败: %s", s)
 	}
-	pub := card.Public()
+	pub := card.Public(360)
 	if pub["uid"] != int64(9) || pub["username"] != "bob" {
 		t.Errorf("Public 输出异常: %v", pub)
 	}
