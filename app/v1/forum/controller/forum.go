@@ -94,8 +94,8 @@ func tree(c *gin.Context) {
 	RET.Success(c, 0, list, nil)
 }
 
-// decorateForumLevel 给版块树补充等级门槛、访问/发帖权限与「有新帖」标记；
-// 真正鉴权在详情/列表接口。子版块有新帖时父容器也亮标。
+// decorateForumLevel 给版块树补充等级门槛、访问/发帖权限与「新主题数」标记；
+// 真正鉴权在详情/列表接口。父容器汇总自身与全部子版块的未读新主题数。
 func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen map[string]int64) {
 	if forum == nil {
 		return
@@ -113,15 +113,17 @@ func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen 
 	forum["reply_level"] = reply
 	forum["can_access"] = canAccess
 	forum["can_post"] = canPost
-	forum["has_new_threads"] = model.ForumHasNewThread(fid, versions, seen)
+	count := model.ForumNewThreadCount(fid, versions, seen)
 	if subs, ok := forum["subforums"].([]map[string]interface{}); ok {
 		for _, sub := range subs {
 			decorateForumLevel(sub, uid, versions, seen)
-			if sub["has_new_threads"] == true {
-				forum["has_new_threads"] = true
+			if n, ok := sub["new_thread_count"].(int64); ok {
+				count += n
 			}
 		}
 	}
+	forum["new_thread_count"] = count
+	forum["has_new_threads"] = count > 0
 }
 
 func stats(c *gin.Context) {

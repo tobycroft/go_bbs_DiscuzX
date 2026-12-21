@@ -53,11 +53,22 @@ func MarkForumRead(uid, fid int64) {
 	Cache.HashSetInt(forumReadKeyPrefix+strconv.FormatInt(uid, 10), field, versions[field])
 }
 
-// ForumHasNewThread 判断该版块是否有用户未读的新主题。
-func ForumHasNewThread(fid int64, versions, seen map[string]int64) bool {
+// ForumNewThreadCount 返回该版块用户未读的新主题数。
+// 直接取「全局新主题版本 - 已读版本」的差，纯内存减法、零额外 Redis 命令；
+// Redis 数据丢失时两个 hash 均为空，差值自然为 0（视为无更新）。
+func ForumNewThreadCount(fid int64, versions, seen map[string]int64) int64 {
 	if fid <= 0 {
-		return false
+		return 0
 	}
 	field := strconv.FormatInt(fid, 10)
-	return versions[field] > seen[field]
+	n := versions[field] - seen[field]
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// ForumHasNewThread 判断该版块是否有用户未读的新主题。
+func ForumHasNewThread(fid int64, versions, seen map[string]int64) bool {
+	return ForumNewThreadCount(fid, versions, seen) > 0
 }
