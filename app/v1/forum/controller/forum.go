@@ -23,6 +23,8 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/dashboard/replies", dashboardReplies)
 	route.GET("/dashboard/hot", dashboardHot)
 	route.GET("/dashboard/images", dashboardImages)
+	// 板块右侧最新帖：独立接口，前端预留位置异步填充，异常不影响版块树。
+	route.GET("/latest-posts", latestPosts)
 	route.GET("/:fid", detail)
 	route.GET("/:fid/threads", threads)
 }
@@ -288,4 +290,10 @@ func searchForum(c *gin.Context) {
 		"list":     list,
 		"has_more": hasMore,
 	}, nil)
+}
+
+// latestPosts 返回各板块最新一篇主题（key 为 fid 字符串），供前端填充板块行右侧。
+// 数据来自 Redis 缓存，异常时返回空对象，不影响版块树主流程。
+func latestPosts(c *gin.Context) {
+	RET.Success(c, 0, model.Api_forum_latest_posts(), nil)
 }

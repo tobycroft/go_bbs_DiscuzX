@@ -49,6 +49,8 @@ func doRefresh() {
 	if rows, err := buildDashboardImages(); err == nil && len(rows) > 0 {
 		Cache.SetJSONPersist(cacheKeyDashImages, rows)
 	}
+	// 板块右侧最新帖：与看板共用定时刷新与写操作去抖刷新，读接口只走 Redis。
+	RefreshForumLatestPosts()
 
 	now := time.Now().Unix()
 	Cache.SetJSONPersist(cacheKeyDashMeta, map[string]interface{}{
