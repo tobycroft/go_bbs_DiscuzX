@@ -18,6 +18,7 @@ func CollectorController(route *gin.RouterGroup) {
 	route.Use(BaseController.CollectorAuth())
 	route.POST("/ingest", ingest)
 	route.POST("/tid-exists", tidExists)
+	route.GET("/all-tids", allTIDs)
 }
 
 func ingest(c *gin.Context) {
@@ -83,4 +84,14 @@ func tidExists(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"missing": missing}, nil)
+}
+
+// allTIDs 返回论坛全部主题 tid，供采集端一次性做全量对账（避免逐批询问的高延迟）。
+func allTIDs(c *gin.Context) {
+	tids, err := forummodel.AllThreadTIDs()
+	if err != nil {
+		RET.Fail(c, 500, nil, err.Error())
+		return
+	}
+	c.JSON(200, gin.H{"code": 0, "data": gin.H{"tids": tids}, "echo": "成功"})
 }
