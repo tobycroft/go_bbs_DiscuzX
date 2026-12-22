@@ -85,7 +85,49 @@ func buildForumLatestPosts() (map[string]ForumLatestPost, error) {
 			Time:   statText(r["lastpost"]),
 		}
 	}
-	return out, nil
+	return propagateForumLatestPosts(out, forumParentMap()), nil
+}
+
+// forumParentMap 读取板块父子关系，用于把只有子分区的容器板块补上最新帖。
+func forumParentMap() map[int64]int64 {
+	parents := map[int64]int64{}
+	rows, err := CommonModel.RawQuery(`SELECT fid, parent_fid FROM bbs_forum WHERE parent_fid > 0`)
+	if err != nil {
+		return parents
+	}
+	for _, r := range rows {
+		fid, pid := statInt(r["fid"]), statInt(r["parent_fid"])
+		if fid > 0 && pid > 0 {
+			parents[fid] = pid
+		}
+	}
+	return parents
+}
+
+// propagateForumLatestPosts 把子版块的最新帖向上冒泡到父版块：
+// 父版块自身没有主题帖（容器版块）时，显示其下所有后代中 lastpost 最新的一篇；
+// 父版块自己也有帖时同样取父子中更新的那篇，与 Discuz「最后发表」语义一致。
+// bbs_thread.lastpost 为 datetime，格式化后定长 YYYY-MM-DD HH:mm:ss，可直接按字符串比较。
+func propagateForumLatestPosts(posts map[string]ForumLatestPost, parents map[int64]int64) map[string]ForumLatestPost {
+	out := make(map[string]ForumLatestPost, len(posts))
+	for key, post := range posts {
+		out[key] = post
+	}
+	for _, post := range posts {
+		if post.FID <= 0 || post.Time == "" {
+			continue
+		}
+		seen := map[int64]bool{post.FID: true}
+		for pid := parents[post.FID]; pid > 0 && !seen[pid]; pid = parents[pid] {
+			seen[pid] = true
+			pkey := fmt.Sprint(pid)
+			existing, ok := out[pkey]
+			if !ok || post.Time > existing.Time {
+				out[pkey] = post
+			}
+		}
+	}
+	return out
 }
 
 // RefreshForumLatestPosts 重建并写入 Redis 缓存；失败时保留旧值。
