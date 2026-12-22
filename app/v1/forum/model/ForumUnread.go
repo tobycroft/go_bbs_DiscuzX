@@ -53,6 +53,33 @@ func MarkForumRead(uid, fid int64) {
 	Cache.HashSetInt(forumReadKeyPrefix+strconv.FormatInt(uid, 10), field, versions[field])
 }
 
+// unreadVersionUpdates 计算需要推进到最新版本的字段（只写有未读的板块，减少 Redis 写入）。
+func unreadVersionUpdates(versions, seen map[string]int64) map[string]int64 {
+	updates := map[string]int64{}
+	for field, ver := range versions {
+		if seen[field] < ver {
+			updates[field] = ver
+		}
+	}
+	return updates
+}
+
+// MarkAllForumsRead 一次性把当前用户在所有版块的已读游标推到最新状态，清除全部新帖提示。
+// 之后新建主题会继续递增全局版本，未读数自然从新帖重新开始计算。
+func MarkAllForumsRead(uid int64) {
+	if uid <= 0 {
+		return
+	}
+	versions := Cache.HashGetAllInt(cacheKeyForumNewThreadVersion)
+	if len(versions) == 0 {
+		return
+	}
+	key := forumReadKeyPrefix + strconv.FormatInt(uid, 10)
+	for field, ver := range unreadVersionUpdates(versions, Cache.HashGetAllInt(key)) {
+		Cache.HashSetInt(key, field, ver)
+	}
+}
+
 // ForumNewThreadCount 返回该版块用户未读的新主题数。
 // 直接取「全局新主题版本 - 已读版本」的差，纯内存减法、零额外 Redis 命令；
 // Redis 数据丢失时两个 hash 均为空，差值自然为 0（视为无更新）。

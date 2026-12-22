@@ -1,6 +1,9 @@
 package model
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestForumHasNewThread(t *testing.T) {
 	versions := map[string]int64{"2": 3, "3": 1}
@@ -52,5 +55,28 @@ func TestForumNewThreadCount(t *testing.T) {
 	seen["2"] = versions["2"]
 	if n := ForumNewThreadCount(2, versions, seen); n != 0 {
 		t.Fatalf("标记已读后未读数 = %d, want 0", n)
+	}
+}
+
+func TestUnreadVersionUpdates(t *testing.T) {
+	versions := map[string]int64{"2": 5, "3": 1, "4": 2}
+	seen := map[string]int64{"2": 2, "3": 1, "4": 6}
+	updates := unreadVersionUpdates(versions, seen)
+	if len(updates) != 1 || updates["2"] != 5 {
+		t.Fatalf("只应推进有未读的版块 2，got %v", updates)
+	}
+	for field, ver := range updates {
+		seen[field] = ver
+	}
+	for fid := range versions {
+		id, _ := strconv.ParseInt(fid, 10, 64)
+		if ForumNewThreadCount(id, versions, seen) != 0 {
+			t.Errorf("全部已读后 fid=%s 仍显示未读", fid)
+		}
+	}
+	// 之后新帖使版本 +1，未读数应从新帖重新开始。
+	versions["2"] = 6
+	if n := ForumNewThreadCount(2, versions, seen); n != 1 {
+		t.Fatalf("新帖后未读数 = %d, want 1", n)
 	}
 }

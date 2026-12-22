@@ -32,7 +32,14 @@ func ForumController(route *gin.RouterGroup) {
 // ForumReadController 已读游标写入（登录态）。单独分组，避免把公开读路由加上鉴权。
 func ForumReadController(route *gin.RouterGroup) {
 	route.Use(BaseController.LoginedController())
+	route.POST("/read-all", markAllForumsRead)
 	route.POST("/:fid/read", markForumRead)
+}
+
+// markAllForumsRead 把当前用户在所有版块的已读游标推到最新，清除全部新帖提示。
+func markAllForumsRead(c *gin.Context) {
+	model.MarkAllForumsRead(BaseController.CurrentUID(c))
+	RET.Success(c, 0, nil, nil)
 }
 
 // markForumRead 把当前用户在该版块的已读版本推到最新版本。
