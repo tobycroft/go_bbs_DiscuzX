@@ -4,44 +4,57 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/tobycroft/gorose-pro"
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/extend/AossTempUrl"
+	"main.go/extend/Cache"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 )
 
 const Table = "system_param"
 
+const (
+	// cacheKeyKV 全部参数的统一缓存键；写入统一走 Api_set_val，失败即删键。
+	cacheKeyKV = "system_param:kv"
+	kvCacheTTL = 300 * time.Second
+)
+
+// Api_find_val 读取单个参数，走与 Api_KV 相同的缓存快照。
 func Api_find_val(key interface{}) interface{} {
-	db := tuuz.Db().Table(Table)
-	where := map[string]interface{}{
-		"key": key,
-	}
-	db.Where(where)
-	ret, err := db.Value("val")
-	if err != nil {
-		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+	kv := Api_KV()
+	if kv == nil {
 		return nil
-	} else {
-		return ret
 	}
+	if v, ok := kv[fmt.Sprint(key)]; ok {
+		return v
+	}
+	return nil
 }
 
+// Api_KV 读取全部参数：变更频率低，统一从 Redis 缓存快照读取（自动降级进程内），
+// 由 Api_set_val 在写入后失效，避免每个请求都全表查一次 system_param。
 func Api_KV() map[string]string {
+	var cached map[string]string
+	if Cache.GetJSON(cacheKeyKV, &cached) && cached != nil {
+		return cached
+	}
 	db := tuuz.Db().Table(Table)
 	ret, err := db.Get()
 	if err != nil {
 		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
 		return nil
-	} else {
-		arr := map[string]string{}
-		for _, data := range ret {
-			arr[data["key"].(string)] = data["val"].(string)
-		}
-		return arr
 	}
+	arr := map[string]string{}
+	for _, data := range ret {
+		key, _ := data["key"].(string)
+		val, _ := data["val"].(string)
+		arr[key] = val
+	}
+	Cache.SetJSON(cacheKeyKV, arr, kvCacheTTL)
+	return arr
 }
 
 func Api_select() []gorose.Data {
@@ -222,13 +235,17 @@ func SiteSettings() map[string]string {
 	}
 }
 
-// Api_set_val 按主键 key 写入/更新 KV 参数（upsert）。
+// Api_set_val 按主键 key 写入/更新 KV 参数（upsert），成功后失效参数快照缓存。
 func Api_set_val(key string, val string) error {
 	_, err := CommonModel.RawExec(
 		"INSERT INTO "+Table+" (`key`, `val`, `updated_at`) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE `val` = VALUES(`val`), `updated_at` = NOW()",
 		key, val,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	Cache.Del(cacheKeyKV)
+	return nil
 }
 
 // 采集器配置键：令牌只存 DB，不回显明文；enabled=0 时 ingest 直接拒绝。

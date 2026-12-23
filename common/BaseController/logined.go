@@ -7,6 +7,8 @@ import (
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 func LoginedController() gin.HandlerFunc {
@@ -40,6 +42,9 @@ func LoginedController() gin.HandlerFunc {
 			return
 		}
 		if len(TokenModel.Api_find(uid, token)) > 0 {
+			if uidInt, parseErr := strconv.ParseInt(strings.TrimSpace(uid), 10, 64); parseErr == nil && uidInt > 0 {
+				markAuthUID(c, uidInt)
+			}
 			c.Next()
 			return
 		} else {
@@ -93,6 +98,9 @@ func LoginWSController() gin.HandlerFunc {
 			}
 		}
 		if len(TokenModel.Api_find(uid, token)) > 0 {
+			if uidInt, parseErr := strconv.ParseInt(strings.TrimSpace(uid), 10, 64); parseErr == nil && uidInt > 0 {
+				markAuthUID(c, uidInt)
+			}
 			c.Next()
 			return
 		} else {

@@ -63,10 +63,11 @@ func publicUser(uid int64) map[string]interface{} {
 	if user == nil {
 		return nil
 	}
-	delete(user, "password_hash")
-	delete(user, "salt")
-	delete(user, "email")
-	prof := authmodel.ProfileFind(uid)
+	return buildPublicUser(uid, user, authmodel.ProfileFind(uid))
+}
+
+// buildPublicUser 用已查出的会员行与资料行拼装公开资料，避免同一请求重复查库。
+func buildPublicUser(uid int64, user, prof map[string]interface{}) map[string]interface{} {
 	avatar := ""
 	if prof != nil {
 		avatar = AossTempUrl.GetAvatar(str(prof["avatar_hash"]), str(prof["avatar_url"]))
@@ -160,22 +161,29 @@ func profile(c *gin.Context) {
 		RET.Fail(c, -1, "Auth_fail", "未登录")
 		return
 	}
-	u := publicUser(uid)
-	if u == nil {
+	user := authmodel.Api_find(uid)
+	if user == nil {
 		RET.Fail(c, -1, "Auth_fail", "用户不存在")
 		return
 	}
-	u["readme"] = profV(authmodel.ProfileFind(uid), "bio")
-	u["email"] = authmodel.Api_find(uid)["email"]
+	prof := authmodel.ProfileFind(uid)
+	u := buildPublicUser(uid, user, prof)
+	u["readme"] = profV(prof, "bio")
+	u["email"] = user["email"]
 	u["privacy"] = usermodel.GetPrivacy(uid)
-	u["theme"] = usermodel.UserTheme(uid)
-	u["is_admin"] = adminmodel.IsAdmin(uid)
-	u["is_super_admin"] = adminmodel.IsSuperAdmin(uid)
-	fids := forummodel.ModeratorForumIDs(uid)
-	u["is_super_moderator"] = forummodel.HasRole(uid, "super_moderator", 0)
+	u["theme"] = usermodel.ProfileTheme(prof)
+	// 一次权限快照同时得出管理员/超级版主/版主信息，避免逐项重复查角色表。
+	snap := forummodel.RoleSnapshotOf(uid)
+	u["is_admin"] = snap.IsAdmin
+	u["is_super_admin"] = snap.IsSuperAdmin
+	u["is_super_moderator"] = snap.IsSuperModerator
+	fids := snap.ModeratorFIDs
+	if fids == nil {
+		fids = []int64{}
+	}
 	u["is_moderator"] = len(fids) > 0
 	u["moderator_fids"] = fids
-	u["can_manage_reports"] = forummodel.CanManageReports(uid)
+	u["can_manage_reports"] = snap.IsAdminOrSuper || len(fids) > 0
 	RET.Success(c, 0, u, nil)
 }
 

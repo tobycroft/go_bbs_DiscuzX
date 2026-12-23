@@ -265,6 +265,7 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 		return result
 	}
 
+	treeDirty := false
 	for i, item := range payload.Forums {
 		if item.SourceFID <= 0 {
 			result.Forums.Failed++
@@ -282,6 +283,14 @@ func Ingest(payload CollectorIngestPayload) CollectorIngestResult {
 			continue
 		}
 		result.Forums.record(status)
+		if status != collectorSkipped {
+			treeDirty = true
+		}
+	}
+	if treeDirty {
+		// 版块名称/分组/moderators 可能变化：事务提交后再失效版块树与权限快照缓存。
+		InvalidateForumTree()
+		InvalidateAllRoleCaches()
 	}
 
 	for i, item := range payload.Users {

@@ -25,11 +25,19 @@ const (
 	cacheKeyDashReplies    = "forum:dashboard:replies"
 	cacheKeyDashHot        = "forum:dashboard:hot"
 	cacheKeyDashImages     = "forum:dashboard:images"
+	cacheKeyForumTree      = "forum:tree"
 	cacheThreadVersionBase = "forum:thread:ver:"
 	cacheThreadContentBase = "forum:thread:content:"
 
-	threadTTL = 300 * time.Second
+	threadTTL    = 300 * time.Second
+	forumTreeTTL = 300 * time.Second
 )
+
+// InvalidateForumTree 失效版块树缓存（版块增删、层级/排序、名称、moderators 变更时调用）。
+// 版块等级门槛等配置存 system_param，由 SystemParamModel 自己的缓存失效覆盖，不在此处处理。
+func InvalidateForumTree() {
+	Cache.Del(cacheKeyForumTree)
+}
 
 // LoadCachedRows 读取列表型缓存；json 反序列化后数字是 float64，
 // 调用方只做透传给前端，前端统一用 toNum 归一，无需还原 int64。

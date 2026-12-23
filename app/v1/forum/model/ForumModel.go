@@ -10,6 +10,7 @@ import (
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/extend/AossTempUrl"
+	"main.go/extend/Cache"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
 )
@@ -26,8 +27,68 @@ func toMaps(src []gorose.Data) []map[string]interface{} {
 	return out
 }
 
-// Api_tree 版块树：分组 + 版块
+// Api_tree 版块树：分组 + 版块。结果带 TTL 缓存到 Redis，
+// 版块结构/名称/moderators 变更时由 InvalidateForumTree 主动失效。
 func Api_tree() []map[string]interface{} {
+	var cached []map[string]interface{}
+	if Cache.GetJSON(cacheKeyForumTree, &cached) && len(cached) > 0 {
+		normalizeCachedTree(cached)
+		return cached
+	}
+	tree := buildForumTree()
+	if len(tree) > 0 {
+		Cache.SetJSON(cacheKeyForumTree, tree, forumTreeTTL)
+	}
+	return tree
+}
+
+// normalizeCachedTree JSON 反序列化后嵌套数组会变成 []interface{}，
+// 这里还原成 []map，保持与直接查库返回的结构一致。
+func normalizeCachedTree(tree []map[string]interface{}) {
+	var walk func(list []map[string]interface{})
+	walk = func(list []map[string]interface{}) {
+		for _, f := range list {
+			raw, ok := f["subforums"]
+			if !ok || raw == nil {
+				continue
+			}
+			switch subs := raw.(type) {
+			case []map[string]interface{}:
+				walk(subs)
+			case []interface{}:
+				conv := make([]map[string]interface{}, 0, len(subs))
+				for _, item := range subs {
+					if m, ok := item.(map[string]interface{}); ok {
+						conv = append(conv, m)
+					}
+				}
+				f["subforums"] = conv
+				walk(conv)
+			}
+		}
+	}
+	for _, group := range tree {
+		raw, ok := group["forums"]
+		if !ok || raw == nil {
+			continue
+		}
+		switch list := raw.(type) {
+		case []map[string]interface{}:
+			walk(list)
+		case []interface{}:
+			conv := make([]map[string]interface{}, 0, len(list))
+			for _, item := range list {
+				if m, ok := item.(map[string]interface{}); ok {
+					conv = append(conv, m)
+				}
+			}
+			group["forums"] = conv
+			walk(conv)
+		}
+	}
+}
+
+func buildForumTree() []map[string]interface{} {
 	db := tuuz.Db().Table(groupTable)
 	groups, err := db.OrderBy("sort_order asc").Get()
 	if err != nil {
@@ -362,7 +423,20 @@ func EnsureForumSchema() {
 	ensureColumn(threadTable, "audit_status", "TINYINT(1) NOT NULL DEFAULT 1")
 	// only_author=1 表示「此帖仅作者可见」：回复内容仅楼主与管理人员可见。
 	ensureColumn(threadTable, "only_author", "TINYINT(1) NOT NULL DEFAULT 0")
+	// 首页「最新回复」按 lastpost 全局倒序，缺索引会全表扫描 + filesort。
+	ensureIndex(threadTable, "idx_lastpost", "(lastpost)")
 	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL)")
+}
+
+func ensureIndex(table, index, definition string) {
+	raw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?", table, index)
+	if err != nil {
+		return
+	}
+	n, _ := ToInt64Export(raw)
+	if n == 0 {
+		_, _ = CommonModel.RawExec("ALTER TABLE " + table + " ADD INDEX " + index + " " + definition)
+	}
 }
 
 func ensureColumn(table, column, definition string) {
@@ -497,6 +571,7 @@ func UpdateForumTree(nodes []map[string]interface{}) error {
 			return err
 		}
 	}
+	InvalidateForumTree()
 	return nil
 }
 
@@ -550,6 +625,7 @@ func CreateForum(name string, groupID, parentFid int64) (int64, error) {
 	if _, err := CommonModel.RawExec("INSERT INTO "+forumTable+" (name, group_id, parent_fid, display_order, threads, posts, today_posts, audit_new_threads) VALUES (?,?,?,?,0,0,0,0)", name, groupID, parentFid, maxOrder+1); err != nil {
 		return 0, err
 	}
+	InvalidateForumTree()
 	row, err := CommonModel.RawQuery("SELECT fid FROM "+forumTable+" WHERE name = ? AND group_id = ? AND parent_fid = ? ORDER BY fid DESC LIMIT 1", name, groupID, parentFid)
 	if err != nil || len(row) == 0 {
 		return 0, errors.New("新增成功但未获取到版块编号")
@@ -589,5 +665,8 @@ func DeleteForum(fid int64) error {
 		return errors.New("版块内还有帖子，不能删除")
 	}
 	_, err = CommonModel.RawExec("DELETE FROM "+forumTable+" WHERE fid = ?", fid)
+	if err == nil {
+		InvalidateForumTree()
+	}
 	return err
 }

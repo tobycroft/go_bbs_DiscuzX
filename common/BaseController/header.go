@@ -26,16 +26,30 @@ func header_handler(c *gin.Context) {
 	c.Header("S-V-ED", app_conf.Version_end_date)
 }
 
+// authUIDContextKey 请求级登录态缓存键：同一次请求内鉴权只做一次 token 校验。
+const authUIDContextKey = "auth_uid"
+
+func markAuthUID(c *gin.Context, uid int64) {
+	c.Set(authUIDContextKey, uid)
+}
+
 // AuthUID 仅在请求头 uid/token 通过校验时返回 UID，公开接口据此识别登录用户。
 func AuthUID(c *gin.Context) int64 {
+	if v, ok := c.Get(authUIDContextKey); ok {
+		uid, _ := v.(int64)
+		return uid
+	}
 	uid, err := strconv.ParseInt(c.GetHeader("uid"), 10, 64)
 	if err != nil || uid <= 0 {
+		markAuthUID(c, 0)
 		return 0
 	}
 	token := c.GetHeader("token")
 	if token == "" || len(TokenModel.Api_find(uid, token)) == 0 {
+		markAuthUID(c, 0)
 		return 0
 	}
+	markAuthUID(c, uid)
 	return uid
 }
 

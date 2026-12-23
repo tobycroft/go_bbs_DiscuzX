@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseModel/CommonModel"
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
@@ -28,18 +29,12 @@ func EnsureTables() {
 
 // IsSuperAdmin 超级管理员：部署级 ADMIN_UIDS 或角色表 super_admin。
 // 超级管理员可设定普通管理员，并且是唯一能操作论坛开关的角色。
+// 复用论坛权限快照缓存（角色变更时主动失效）。
 func IsSuperAdmin(uid int64) bool {
 	if uid <= 0 {
 		return false
 	}
-	// 防止递归：IsAdmin 会调用 IsSuperAdmin，部署级管理员在此直接判定。
-	for _, id := range app_conf.AdminUIDS {
-		if id == uid {
-			return true
-		}
-	}
-	rows, err := CommonModel.RawQuery("SELECT uid FROM "+roleTable+" WHERE uid = ? AND role = 'super_admin' AND fid = 0", uid)
-	return err == nil && len(rows) > 0
+	return forummodel.RoleSnapshotOf(uid).IsSuperAdmin
 }
 
 // IsAdmin 管理员权限：超级管理员或角色表 admin，均可进入管理后台。
@@ -47,11 +42,7 @@ func IsAdmin(uid int64) bool {
 	if uid <= 0 {
 		return false
 	}
-	if IsSuperAdmin(uid) {
-		return true
-	}
-	rows, err := CommonModel.RawQuery("SELECT uid FROM "+roleTable+" WHERE uid = ? AND role = 'admin' AND fid = 0", uid)
-	return err == nil && len(rows) > 0
+	return forummodel.RoleSnapshotOf(uid).IsAdmin
 }
 
 // ValidRole 后台可分配的角色。
@@ -113,6 +104,9 @@ func AssignRole(uid int64, role string, fid int64) bool {
 		fid = 0
 	}
 	_, err := CommonModel.RawExec("INSERT IGNORE INTO "+roleTable+" (uid, role, fid, created_at) VALUES (?,?,?,NOW())", uid, role, fid)
+	if err == nil {
+		forummodel.InvalidateRoleCache(uid)
+	}
 	return err == nil
 }
 
@@ -125,6 +119,9 @@ func RevokeRole(uid int64, role string, fid int64) bool {
 		fid = 0
 	}
 	_, err := CommonModel.RawExec("DELETE FROM "+roleTable+" WHERE uid = ? AND role = ? AND fid = ?", uid, role, fid)
+	if err == nil {
+		forummodel.InvalidateRoleCache(uid)
+	}
 	return err == nil
 }
 
@@ -143,6 +140,7 @@ func AdjustCredits(uid, delta int64, remark string) (int64, bool) {
 	credits := toInt64(v)
 	_, _ = CommonModel.RawExec(`INSERT INTO bbs_credit_log (uid, action, delta, credits_after, remark, dateline)
 		VALUES (?, 'admin_adjust', ?, ?, ?, NOW())`, uid, delta, credits, remark)
+	forummodel.InvalidateUserLevelCache(uid)
 	return credits, true
 }
 
@@ -326,6 +324,9 @@ func SetUserLevel(uid, level, actor int64) bool {
 		return false
 	}
 	_, err := CommonModel.RawExec("INSERT INTO bbs_user_level (uid, level, updated_by, updated_at) VALUES (?,?,?,NOW()) ON DUPLICATE KEY UPDATE level = VALUES(level), updated_by = VALUES(updated_by), updated_at = NOW()", uid, level, actor)
+	if err == nil {
+		forummodel.InvalidateUserLevelCache(uid)
+	}
 	return err == nil
 }
 

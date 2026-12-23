@@ -91,12 +91,13 @@ func searchAll(c *gin.Context) {
 func tree(c *gin.Context) {
 	list := model.Api_tree()
 	uid := BaseController.AuthUID(c)
+	viewer := model.NewViewer(uid)
 	versions := model.ForumNewThreadVersions()
 	seen := model.ForumReadVersions(uid)
 	for _, group := range list {
 		if forums, ok := group["forums"].([]map[string]interface{}); ok {
 			for _, forum := range forums {
-				decorateForumLevel(forum, uid, versions, seen)
+				decorateForumLevel(forum, viewer, versions, seen)
 			}
 		}
 	}
@@ -105,7 +106,7 @@ func tree(c *gin.Context) {
 
 // decorateForumLevel 给版块树补充等级门槛、访问/发帖权限与「新主题数」标记；
 // 真正鉴权在详情/列表接口。父容器汇总自身与全部子版块的未读新主题数。
-func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen map[string]int64) {
+func decorateForumLevel(forum map[string]interface{}, viewer *model.Viewer, versions, seen map[string]int64) {
 	if forum == nil {
 		return
 	}
@@ -113,10 +114,10 @@ func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen 
 	if !ok || fid <= 0 {
 		return
 	}
-	view, post, reply := model.ForumLevels(fid)
-	_, canAccess := model.ForumAccessLevel(uid, fid)
-	_, canPost := model.ForumPostLevel(uid, fid)
-	forum["view_scope"] = model.ForumViewScope(fid)
+	view, post, reply := viewer.ForumLevels(fid)
+	_, canAccess := viewer.CanAccess(fid)
+	_, canPost := viewer.CanPost(fid)
+	forum["view_scope"] = viewer.ViewScope(fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
 	forum["reply_level"] = reply
@@ -125,7 +126,7 @@ func decorateForumLevel(forum map[string]interface{}, uid int64, versions, seen 
 	count := model.ForumNewThreadCount(fid, versions, seen)
 	if subs, ok := forum["subforums"].([]map[string]interface{}); ok {
 		for _, sub := range subs {
-			decorateForumLevel(sub, uid, versions, seen)
+			decorateForumLevel(sub, viewer, versions, seen)
 			if n, ok := sub["new_thread_count"].(int64); ok {
 				count += n
 			}
@@ -183,18 +184,19 @@ func detail(c *gin.Context) {
 		return
 	}
 	uid := BaseController.AuthUID(c)
-	view, post, reply := model.ForumLevels(fid)
-	required, allowed := model.ForumAccessLevel(uid, fid)
-	_, canPost := model.ForumPostLevel(uid, fid)
-	forum["view_scope"] = model.ForumViewScope(fid)
+	viewer := model.NewViewer(uid)
+	view, post, reply := viewer.ForumLevels(fid)
+	required, allowed := viewer.CanAccess(fid)
+	_, canPost := viewer.CanPost(fid)
+	forum["view_scope"] = viewer.ViewScope(fid)
 	forum["view_level"] = view
 	forum["post_level"] = post
 	forum["reply_level"] = reply
-	forum["user_level"] = model.UserLevel(uid)
+	forum["user_level"] = viewer.UserLevel()
 	forum["can_access"] = allowed
 	forum["can_post"] = canPost
 	if !allowed {
-		scope := model.ForumViewScope(fid)
+		scope := viewer.ViewScope(fid)
 		message := fmt.Sprintf("该版块需要 %d 级用户才能访问", required)
 		if scope == 1 {
 			message = "该版块仅登录用户可访问"
@@ -204,7 +206,7 @@ func detail(c *gin.Context) {
 		RET.Fail(c, 403, forum, message)
 		return
 	}
-	decorateForumLevel(forum, uid, model.ForumNewThreadVersions(), model.ForumReadVersions(uid))
+	decorateForumLevel(forum, viewer, model.ForumNewThreadVersions(), model.ForumReadVersions(uid))
 	forum["types"] = model.Api_types(fid)
 	RET.Success(c, 0, forum, nil)
 }
@@ -248,10 +250,10 @@ func threads(c *gin.Context) {
 		fids = append(fids, kids...)
 	}
 	rawList := model.Api_list_by_forum(fids, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
-	uid := BaseController.AuthUID(c)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
 	list := make([]map[string]interface{}, 0, len(rawList))
 	for _, thread := range rawList {
-		if !model.CanViewThread(uid, thread) || !model.CanReadThread(uid, thread) {
+		if !viewer.CanViewThread(thread) || !viewer.CanReadThread(thread) {
 			continue
 		}
 		list = append(list, thread)

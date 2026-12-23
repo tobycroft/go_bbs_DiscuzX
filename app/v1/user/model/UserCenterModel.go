@@ -119,16 +119,12 @@ func AllowFriend(uid int64) bool {
 	return !ok || v != 0
 }
 
-// UserTheme 读取用户界面风格偏好（存 bbs_member_profile.profile_json 的 theme），空值表示跟随站点默认。
-func UserTheme(uid int64) string {
-	if uid <= 0 {
+// ProfileTheme 从已查出的 bbs_member_profile 行解析界面风格偏好，避免重复查库。
+func ProfileTheme(prof map[string]interface{}) string {
+	if prof == nil {
 		return ""
 	}
-	rows, err := CommonModel.RawQuery("SELECT profile_json FROM bbs_member_profile WHERE uid = ?", uid)
-	if err != nil || len(rows) == 0 {
-		return ""
-	}
-	raw, ok := rows[0]["profile_json"].(string)
+	raw, ok := prof["profile_json"].(string)
 	if !ok || raw == "" {
 		return ""
 	}
@@ -138,6 +134,18 @@ func UserTheme(uid int64) string {
 	}
 	theme, _ := extra["theme"].(string)
 	return theme
+}
+
+// UserTheme 读取用户界面风格偏好（存 bbs_member_profile.profile_json 的 theme），空值表示跟随站点默认。
+func UserTheme(uid int64) string {
+	if uid <= 0 {
+		return ""
+	}
+	rows, err := CommonModel.RawQuery("SELECT profile_json FROM bbs_member_profile WHERE uid = ?", uid)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	return ProfileTheme(rows[0])
 }
 
 // SetUserTheme 写入用户界面风格偏好；theme 为空表示清除偏好、跟随站点默认。

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -11,19 +13,62 @@ import (
 	"github.com/tobycroft/gorose-pro"
 )
 
-// sqlNanos 累计所有 SQL（含 ORM 与原生）执行耗时，单位纳秒。
-// 采用全局累计 + 请求级差值统计单次请求 SQL 耗时；并发下可能有轻微交叉，
-// 作为页面性能展示足够稳定，且对各业务模型零侵入。
+// sqlNanos 累计全部 SQL（含 ORM 与原生）执行耗时，单位纳秒。
 var sqlNanos atomic.Uint64
+
+// requestCounters 保存正在处理中的请求 goroutine 对应的 SQL 计时器。
+//
+// 为什么用 goroutine 编号而不是 context：
+// gorose 不传递 context，所有 ORM 查询都以 context.Background 下发到驱动层，
+// 用 context 携带计数器会漏掉大部分查询；而 database/sql 的驱动调用与业务代码
+// 同步执行在同一 goroutine，按 goroutine 编号归属即可让并发请求与后台定时任务互不污染。
+var requestCounters sync.Map // goroutine id(uint64) -> *atomic.Uint64
 
 // SQLNanos 返回当前累计 SQL 耗时（纳秒）。
 func SQLNanos() uint64 {
 	return sqlNanos.Load()
 }
 
+// goid 读取当前 goroutine 编号（runtime.Stack 输出形如 "goroutine 123 [running]:"）。
+func goid() uint64 {
+	var buf [64]byte
+	n := runtime.Stack(buf[:], false)
+	const prefix = "goroutine "
+	if n <= len(prefix) {
+		return 0
+	}
+	var id uint64
+	for i := len(prefix); i < n; i++ {
+		c := buf[i]
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
+}
+
+// BeginRequest 注册当前 goroutine 的请求级 SQL 计时器并返回计数器。
+// 调用方（性能中间件）必须在请求结束时调用 EndRequest。
+func BeginRequest() *atomic.Uint64 {
+	counter := &atomic.Uint64{}
+	requestCounters.Store(goid(), counter)
+	return counter
+}
+
+// EndRequest 注销当前 goroutine 的请求级 SQL 计时器。
+func EndRequest() {
+	requestCounters.Delete(goid())
+}
+
 func addSQL(d time.Duration) {
-	if d > 0 {
-		sqlNanos.Add(uint64(d))
+	if d <= 0 {
+		return
+	}
+	n := uint64(d)
+	sqlNanos.Add(n)
+	if v, ok := requestCounters.Load(goid()); ok {
+		v.(*atomic.Uint64).Add(n)
 	}
 }
 
