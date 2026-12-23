@@ -28,6 +28,7 @@ func ThreadWriteController(route *gin.RouterGroup) {
 	route.PUT("/forums/:fid/move-threads", moveForumThreads)
 	route.PUT("/:tid/displayorder", stick)
 	route.PUT("/:tid/digest", digest)
+	route.PUT("/:tid/icon", setThreadIcon)
 	route.DELETE("/:tid", remove)
 }
 
@@ -389,6 +390,28 @@ func digest(c *gin.Context) {
 	} else {
 		RET.Fail(c, 500, nil, "操作失败")
 	}
+}
+
+// setThreadIcon 设置帖子图标（版主/管理员权限；空字符串恢复自动图标）。
+func setThreadIcon(c *gin.Context) {
+	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
+	if err != nil || tid <= 0 {
+		RET.Fail(c, 400, nil, "tid 参数错误")
+		return
+	}
+	if !requireModerator(c, tid) {
+		return
+	}
+	icon := strings.TrimSpace(c.PostForm("icon"))
+	if !forummodel.IsValidThreadIcon(icon) {
+		RET.Fail(c, 400, nil, "图标参数错误")
+		return
+	}
+	if !forummodel.SetThreadIcon(tid, icon) {
+		RET.Fail(c, 500, nil, "图标保存失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"tid": tid, "icon": icon}, "图标已更新")
 }
 
 // remove 删帖（软删：displayorder 置 -1 仅版主可见，v1 简化为隐藏标记）

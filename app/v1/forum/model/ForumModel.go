@@ -423,6 +423,8 @@ func EnsureForumSchema() {
 	ensureColumn(threadTable, "audit_status", "TINYINT(1) NOT NULL DEFAULT 1")
 	// only_author=1 表示「此帖仅作者可见」：回复内容仅楼主与管理人员可见。
 	ensureColumn(threadTable, "only_author", "TINYINT(1) NOT NULL DEFAULT 0")
+	// icon 为版主手工指定的帖子图标（预设 key）；空字符串表示按类型/已读状态自动显示。
+	ensureColumn(threadTable, "icon", "VARCHAR(32) NOT NULL DEFAULT ''")
 	// 首页「最新回复」按 lastpost 全局倒序，缺索引会全表扫描 + filesort。
 	ensureIndex(threadTable, "idx_lastpost", "(lastpost)")
 	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL)")

@@ -195,6 +195,8 @@ func detail(c *gin.Context) {
 	forum["user_level"] = viewer.UserLevel()
 	forum["can_access"] = allowed
 	forum["can_post"] = canPost
+	// 版主/管理员可指定帖子图标（前端据此展示图标选择器）。
+	forum["can_moderate"] = viewer.CanModerate(fid)
 	if !allowed {
 		scope := viewer.ViewScope(fid)
 		message := fmt.Sprintf("该版块需要 %d 级用户才能访问", required)
@@ -219,7 +221,9 @@ func threads(c *gin.Context) {
 		RET.Fail(c, 400, nil, "fid 参数错误")
 		return
 	}
-	if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
+	uid := BaseController.AuthUID(c)
+	viewer := model.NewViewer(uid)
+	if required, allowed := viewer.CanAccess(fid); !allowed {
 		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
 		return
 	}
@@ -250,12 +254,16 @@ func threads(c *gin.Context) {
 		fids = append(fids, kids...)
 	}
 	rawList := model.Api_list_by_forum(fids, order, cursorValue, beforeTid, typeid, digestOnly, order, limit+1)
-	viewer := model.NewViewer(BaseController.AuthUID(c))
+	// 版块级已读时间一次读出，逐帖比较最后回复/发帖时间得出已读/未读。
+	readMap := model.ForumLastReadMap(uid)
 	list := make([]map[string]interface{}, 0, len(rawList))
 	for _, thread := range rawList {
 		if !viewer.CanViewThread(thread) || !viewer.CanReadThread(thread) {
 			continue
 		}
+		threadFid, _ := model.ToInt64Export(thread["fid"])
+		thread["is_new"] = model.ThreadUnreadAfter(thread, model.ForumLastReadAtFromMap(readMap, threadFid))
+		delete(thread, "_lastpost_unix")
 		list = append(list, thread)
 	}
 	hasMore := len(list) > limit

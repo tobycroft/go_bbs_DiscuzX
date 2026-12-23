@@ -35,7 +35,8 @@ func Api_list_by_forum(fids []interface{}, cursorField string, cursorValue inter
 		placeholders[i] = "?"
 		args = append(args, fid)
 	}
-	sql := "SELECT * FROM " + threadTable + " WHERE fid IN (" + strings.Join(placeholders, ",") + ")"
+	// _lastpost_unix 用数据库时区换算，供入参已读时间比较（调用方读完会删除，不下发给前端）。
+	sql := "SELECT *, UNIX_TIMESTAMP(COALESCE(lastpost, dateline)) AS _lastpost_unix FROM " + threadTable + " WHERE fid IN (" + strings.Join(placeholders, ",") + ")"
 	if typeid > 0 {
 		sql += " AND typeid = ?"
 		args = append(args, typeid)
