@@ -20,9 +20,9 @@ func CommonController() gin.HandlerFunc {
 func CorsController() gin.HandlerFunc {
 	conf := cors.DefaultConfig()
 	conf.AllowAllOrigins = true
-	conf.AllowHeaders = []string{"*"}
+	conf.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "uid", "token", "Authorization", "X-Requested-With"}
 	conf.AllowCredentials = true
 	conf.AllowMethods = []string{"POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"}
-	conf.ExposeHeaders = []string{"*"}
+	conf.ExposeHeaders = []string{"X-Process-Time", "X-SQL-Time"}
 	return cors.New(conf)
 }

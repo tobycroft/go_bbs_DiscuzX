@@ -9,7 +9,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	adminmodel "main.go/app/v1/admin/model"
 	"main.go/app/v1/auth/model"
-	"main.go/common/BaseController"
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/common/BaseModel/TokenModel"
@@ -21,8 +20,6 @@ import (
 )
 
 func AuthController(route *gin.RouterGroup) {
-	route.Use(BaseController.CorsController())
-
 	route.Any("/captcha", captcha)
 	route.POST("/register", register)
 	route.POST("/login", login)

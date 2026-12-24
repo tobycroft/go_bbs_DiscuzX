@@ -14,6 +14,8 @@ import (
 
 func OnRoute(router *gin.Engine) {
 	configureWSOrigin()
+	// 前端直连后端域名，跨域请求（含 OPTIONS 预检）全局放行；需在路由前注册。
+	router.Use(BaseController.CorsController())
 	ManRoute(router)
 	router.Any("/ws", func(c *gin.Context) {
 		ws := Net.WsServer{}
