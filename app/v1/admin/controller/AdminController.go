@@ -39,6 +39,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/collector-settings", updateCollectorSettings)
 		authed.GET("/attach-domain-settings", attachDomainSettings)
 		authed.PUT("/attach-domain-settings", updateAttachDomainSettings)
+		authed.GET("/attach-link-settings", attachLinkSettings)
+		authed.PUT("/attach-link-settings", updateAttachLinkSettings)
 		authed.GET("/forum-status", forumStatus)
 		authed.PUT("/forum-status", superAdminOnly, updateForumStatus)
 		authed.GET("/forum-levels", forumLevels)
@@ -269,6 +271,24 @@ func updateAttachDomainSettings(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, adminmodel.AttachDomainSettings(), "附件域名配置已保存")
+}
+
+func attachLinkSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.AttachLinkSettings(), nil)
+}
+
+func updateAttachLinkSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	raw := adminBodyValue(c, body, "temp_url_ttl")
+	ttl, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || !adminmodel.UpdateAttachLinkSettings(ttl) {
+		RET.Fail(c, 400, nil, "附件链接有效期需为 900~604800 秒（15 分钟~7 天）")
+		return
+	}
+	RET.Success(c, 0, adminmodel.AttachLinkSettings(), "附件链接有效期已保存")
 }
 
 func updateCollectorSettings(c *gin.Context) {

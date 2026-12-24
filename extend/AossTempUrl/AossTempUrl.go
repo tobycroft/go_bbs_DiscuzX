@@ -32,28 +32,11 @@ const (
 	defaultBucket = "stb_forum"
 	aossEndpoint  = "https://upload.tuuz.cc:433"
 	tempURLPath   = "/v3/file/token/temp_url"
-	defaultTTL    = 86400 // 24h
 	cacheURLKey   = "aoss:url:"
 )
 
 func ttl() int {
-	if app_conf.AossTempUrlTTL != "" {
-		if n := atoi(app_conf.AossTempUrlTTL); n > 0 && n <= 604800 {
-			return n
-		}
-	}
-	return defaultTTL
-}
-
-func atoi(s string) int {
-	n := 0
-	for _, c := range s {
-		if c < '0' || c > '9' {
-			return 0
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n
+	return TempURLTTL()
 }
 
 // Get 用项目默认 bucket 签发临时地址；签发失败返回空串。
@@ -114,12 +97,21 @@ func cacheKey(bucket, hash string) string {
 	return strings.ToLower(strings.TrimSpace(bucket)) + "|" + strings.ToLower(strings.TrimSpace(hash))
 }
 
+// cachedRawURL 读取缓存里的 AOSS 原始签名地址（未做域名覆盖）。
+func cachedRawURL(key string) string {
+	u, ok := Cache.GetString(cacheURLKey + key)
+	if !ok {
+		return ""
+	}
+	return u
+}
+
 // cachedURL 读取签好的临时地址；有效期由写入方的缓存 TTL 保证（始终短于签名有效期）。
 // 走 Redis + 进程内缓存，重启后不用重新向 AOSS 换取地址。
 // 缓存存 AOSS 原始地址，输出时按后台配置覆盖域名，切换开关后旧缓存立即生效。
 func cachedURL(key string) string {
-	u, ok := Cache.GetString(cacheURLKey + key)
-	if !ok {
+	u := cachedRawURL(key)
+	if u == "" {
 		return ""
 	}
 	return rewriteDomain(u)
@@ -133,14 +125,20 @@ func storeURLWithKeep(key, u string, keep int) {
 	Cache.SetString(cacheURLKey+key, u, time.Duration(keep)*time.Second)
 }
 
-func storeURL(key, u string) {
-	storeURLWithKeep(key, u, ttl()-600)
+// storeURLWithExpiry 按签名到期时间缓存 AOSS 原始地址：保留提前续签余量，最近 30 秒兜底。
+func storeURLWithExpiry(key, rawURL string, expiresAt int64) {
+	keep := int(expiresAt - time.Now().Unix() - reuseMargin())
+	if keep < cacheMinKeep {
+		keep = cacheMinKeep
+	}
+	storeURLWithKeep(key, rawURL, keep)
 }
 
 // requestTempURL 向 AOSS 换取临时地址，不含缓存逻辑；signTTL 为签名有效秒数。
-func requestTempURL(hash, bucket string, signTTL int) string {
+// 返回 AOSS 原始地址与服务端给出的到期时间戳（拿不到时按 now+signTTL 估算）。
+func requestTempURL(hash, bucket string, signTTL int) (string, int64) {
 	if app_conf.AossSecret == "" {
-		return ""
+		return "", 0
 	}
 
 	var body bytes.Buffer
@@ -151,15 +149,15 @@ func requestTempURL(hash, bucket string, signTTL int) string {
 	}
 	for k, v := range fields {
 		if err := writer.WriteField(k, v); err != nil {
-			return ""
+			return "", 0
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return ""
+		return "", 0
 	}
 	req, err := http.NewRequest(http.MethodPost, aossEndpoint+tempURLPath, &body)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	for k, v := range AossGoSdk.V3AuthHeaders(app_conf.AossSecret) {
@@ -167,42 +165,77 @@ func requestTempURL(hash, bucket string, signTTL int) string {
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	var ret struct {
 		Code int `json:"code"`
 		Data struct {
-			Url     string `json:"url"`
-			FileURL string `json:"file_url"`
+			Url       string          `json:"url"`
+			FileURL   string          `json:"file_url"`
+			ExpiredAt json.RawMessage `json:"expired_at"`
+			ExpiresIn int64           `json:"expires_in"`
 		} `json:"data"`
 		Echo string `json:"echo"`
 	}
 	if json.Unmarshal(respBody, &ret) != nil || ret.Code != 0 {
-		return ""
+		return "", 0
 	}
 	u := ret.Data.FileURL
 	if u == "" {
 		u = ret.Data.Url
 	}
-	return u
+	if u == "" {
+		return "", 0
+	}
+	expiresAt := parseRawInt64(ret.Data.ExpiredAt)
+	if expiresAt <= 0 {
+		if ret.Data.ExpiresIn > 0 {
+			expiresAt = time.Now().Unix() + ret.Data.ExpiresIn
+		} else {
+			expiresAt = time.Now().Unix() + int64(signTTL)
+		}
+	}
+	return u, expiresAt
 }
 
-// sign 按项目默认 TTL 签发（正文图片等），缓存到签名过期前 10 分钟。
+// parseRawInt64 解析 JSON 数字或字符串形式的整数，失败返回 0。
+func parseRawInt64(raw json.RawMessage) int64 {
+	s := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	if s == "" || s == "null" {
+		return 0
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// sign 按当前有效期签发（正文图片等）：同一 bucket+md5 在有效期内复用同一个已签发地址，
+// Redis 未命中时从 bbs_aoss_url 恢复，避免每次访问重新生成导致 CDN 缓存失效。
 func sign(hash, bucket string) string {
 	key := cacheKey(bucket, hash)
 	if u := cachedURL(key); u != "" {
 		return u
 	}
-	u := requestTempURL(hash, bucket, ttl())
+	ref := normalizeRef(bucket, hash)
+	if persisted := loadPersistedURLs([]Ref{ref}, time.Now().Unix()); len(persisted) > 0 {
+		if entry, ok := persisted[ref]; ok {
+			storeURLWithExpiry(key, entry.URL, entry.ExpiresAt)
+			return rewriteDomain(entry.URL)
+		}
+	}
+	u, expiresAt := requestTempURL(hash, bucket, ttl())
 	if u == "" {
 		return ""
 	}
-	storeURL(key, u)
+	persistURLs([]persistedURL{{Bucket: bucket, Hash: hash, URL: u, ExpiresAt: expiresAt}})
+	storeURLWithExpiry(key, u, expiresAt)
 	return rewriteDomain(u)
 }
 
@@ -225,7 +258,7 @@ func GetAvatarWithTTL(hash, avatarURL string, signTTL int) string {
 	if u := cachedURL(key); u != "" {
 		return u
 	}
-	if u := requestTempURL(hash, bucket, signTTL); u != "" {
+	if u, _ := requestTempURL(hash, bucket, signTTL); u != "" {
 		storeURLWithKeep(key, u, signTTL-60)
 		return rewriteDomain(u)
 	}
@@ -235,7 +268,7 @@ func GetAvatarWithTTL(hash, avatarURL string, signTTL int) string {
 		if u := cachedURL(fallbackKey); u != "" {
 			return u
 		}
-		if u := requestTempURL(hash, "", signTTL); u != "" {
+		if u, _ := requestTempURL(hash, "", signTTL); u != "" {
 			storeURLWithKeep(fallbackKey, u, signTTL-60)
 			return rewriteDomain(u)
 		}
@@ -362,59 +395,87 @@ func SignMany(refs []Ref) map[Ref]string {
 			continue
 		}
 		seen[ref.key()] = true
-		if u := cachedURL(ref.key()); u != "" {
+		if u := cachedRawURL(ref.key()); u != "" {
 			out[ref] = u
 			continue
 		}
 		pending = append(pending, ref)
 	}
 	if len(pending) == 0 {
+		origin := attachDomainOrigin()
+		for ref, u := range out {
+			out[ref] = rewriteWithOrigin(u, origin)
+		}
 		return out
 	}
-	file := AossGoSdk.NewV3File(app_conf.AossSecret, "")
-	for start := 0; start < len(pending); start += batchSize {
-		end := start + batchSize
-		if end > len(pending) {
-			end = len(pending)
+	now := time.Now().Unix()
+	// 已签发过的地址优先从数据库恢复并复用，保证同一 md5 在有效期内 URL 完全一致（便于 CDN 缓存）。
+	if persisted := loadPersistedURLs(pending, now); len(persisted) > 0 {
+		remaining := make([]Ref, 0, len(pending))
+		for _, ref := range pending {
+			if entry, ok := persisted[ref]; ok {
+				storeURLWithExpiry(ref.key(), entry.URL, entry.ExpiresAt)
+				out[ref] = entry.URL
+				continue
+			}
+			remaining = append(remaining, ref)
 		}
-		chunk := pending[start:end]
-		queries := make([]AossGoSdk.V3HashQuery, 0, len(chunk))
-		for _, ref := range chunk {
-			queries = append(queries, AossGoSdk.V3HashQuery{Md5: ref.Hash, Bucket: ref.Bucket, TTL: ttl()})
-		}
-		results, err := file.BatchGetUploadedFileUrlByHash(queries)
-		if err != nil {
+		pending = remaining
+	}
+	signTTL := ttl()
+	if len(pending) > 0 {
+		file := AossGoSdk.NewV3File(app_conf.AossSecret, "")
+		for start := 0; start < len(pending); start += batchSize {
+			end := start + batchSize
+			if end > len(pending) {
+				end = len(pending)
+			}
+			chunk := pending[start:end]
+			queries := make([]AossGoSdk.V3HashQuery, 0, len(chunk))
 			for _, ref := range chunk {
-				if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
-					out[ref] = u
-				}
+				queries = append(queries, AossGoSdk.V3HashQuery{Md5: ref.Hash, Bucket: ref.Bucket, TTL: signTTL})
 			}
-			continue
-		}
-		byKey := make(map[string]AossGoSdk.V3HashQueryResult, len(results))
-		for _, res := range results {
-			byKey[cacheKey(res.Bucket, res.Md5)] = res
-		}
-		for _, ref := range chunk {
-			res, ok := byKey[ref.key()]
-			u := res.File.FileUrl
-			if u == "" {
-				u = res.File.Url
-			}
-			if !ok || !res.Exists || u == "" {
-				if u = GetWithBucket(ref.Hash, ref.Bucket); u != "" {
-					out[ref] = u
+			results, err := file.BatchGetUploadedFileUrlByHash(queries)
+			if err != nil {
+				for _, ref := range chunk {
+					if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+						out[ref] = u
+					}
 				}
 				continue
 			}
-			storeURL(ref.key(), u)
-			out[ref] = u
-		}
-	}
-	for _, ref := range pending {
-		if _, ok := out[ref]; !ok {
-			if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+			byKey := make(map[string]AossGoSdk.V3HashQueryResult, len(results))
+			for _, res := range results {
+				byKey[cacheKey(res.Bucket, res.Md5)] = res
+			}
+			toPersist := make([]persistedURL, 0, len(chunk))
+			for _, ref := range chunk {
+				res, ok := byKey[ref.key()]
+				u := res.File.FileUrl
+				if u == "" {
+					u = res.File.Url
+				}
+				if !ok || !res.Exists || u == "" {
+					if u = GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+						out[ref] = u
+					}
+					continue
+				}
+				expiresAt := res.File.FileExpiredAt
+				if expiresAt <= 0 {
+					expiresAt = time.Now().Unix() + int64(signTTL)
+				}
+				storeURLWithExpiry(ref.key(), u, expiresAt)
+				toPersist = append(toPersist, persistedURL{Bucket: ref.Bucket, Hash: ref.Hash, URL: u, ExpiresAt: expiresAt})
 				out[ref] = u
+			}
+			persistURLs(toPersist)
+		}
+		for _, ref := range pending {
+			if _, ok := out[ref]; !ok {
+				if u := GetWithBucket(ref.Hash, ref.Bucket); u != "" {
+					out[ref] = u
+				}
 			}
 		}
 	}

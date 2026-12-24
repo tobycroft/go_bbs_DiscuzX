@@ -279,6 +279,24 @@ func UpdateAttachDomainSettings(enabled bool, domain string) bool {
 	return SystemParamModel.Api_set_val(AossTempUrl.KeyAttachDomain, origin) == nil
 }
 
+// AttachLinkSettings 正文/附件图片临时地址有效期配置（秒）。
+func AttachLinkSettings() map[string]interface{} {
+	return map[string]interface{}{
+		"temp_url_ttl": AossTempUrl.TempURLTTL(),
+		"min_ttl":      AossTempUrl.TempURLTTLMin,
+		"max_ttl":      AossTempUrl.TempURLTTLMax,
+	}
+}
+
+// UpdateAttachLinkSettings 校验并写入附件临时地址有效期（900~604800 秒）。
+// 已生成的链接按各自到期时间失效，到期后按新配置重新签发。
+func UpdateAttachLinkSettings(ttl int) bool {
+	if ttl < AossTempUrl.TempURLTTLMin || ttl > AossTempUrl.TempURLTTLMax {
+		return false
+	}
+	return SystemParamModel.Api_set_val(AossTempUrl.KeyTempURLTTL, strconv.Itoa(ttl)) == nil
+}
+
 // UpdateDashboardSettings 校验并写入四项数量配置（1~50）、来源板块与刷新间隔（5~86400 秒）。
 func UpdateDashboardSettings(values map[string]int, sourceFids []int64, refreshInterval int) bool {
 	for _, key := range dashboardKeys {

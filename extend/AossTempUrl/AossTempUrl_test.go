@@ -76,3 +76,19 @@ func TestRewriteWithOrigin(t *testing.T) {
 		t.Errorf("空 URL 应返回空, got %q", got)
 	}
 }
+
+func TestParseRawInt64(t *testing.T) {
+	cases := map[string]int64{
+		`1700000000`:     1700000000,
+		`"1700000000"`:   1700000000,
+		` 1700000000 `:   1700000000,
+		`""`:             0,
+		`null`:           0,
+		`"not-a-number"`: 0,
+	}
+	for raw, want := range cases {
+		if got := parseRawInt64([]byte(raw)); got != want {
+			t.Errorf("parseRawInt64(%s) = %d; want %d", raw, got, want)
+		}
+	}
+}
