@@ -10,6 +10,7 @@ import (
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/config/app_conf"
+	"main.go/extend/AossTempUrl"
 )
 
 const roleTable = "bbs_user_role"
@@ -249,6 +250,33 @@ func UpdateUserCacheSettings(ttl int) bool {
 		return false
 	}
 	return SystemParamModel.Api_set_val(SystemParamModel.UserCacheKeyTTL, strconv.Itoa(ttl)) == nil
+}
+
+// AttachDomainSettings 附件输出域名覆盖配置：开关与生效域名（未配置时为默认 CDN 域名）。
+func AttachDomainSettings() map[string]interface{} {
+	enabled, domain := AossTempUrl.AttachDomainSettings()
+	return map[string]interface{}{
+		"enabled":        enabled,
+		"domain":         domain,
+		"default_domain": AossTempUrl.DefaultAttachDomain,
+	}
+}
+
+// UpdateAttachDomainSettings 保存附件输出域名覆盖开关与域名。
+// 仅接受 scheme://host（无协议默认补 https://）；关闭时也保留域名，方便下次直接开启。
+func UpdateAttachDomainSettings(enabled bool, domain string) bool {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		domain = AossTempUrl.DefaultAttachDomain
+	}
+	origin, ok := AossTempUrl.NormalizeAttachDomain(domain)
+	if !ok {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(AossTempUrl.KeyAttachDomainEnabled, SystemParamModel.EnabledValue(enabled)); err != nil {
+		return false
+	}
+	return SystemParamModel.Api_set_val(AossTempUrl.KeyAttachDomain, origin) == nil
 }
 
 // UpdateDashboardSettings 校验并写入四项数量配置（1~50）、来源板块与刷新间隔（5~86400 秒）。

@@ -37,6 +37,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/site-settings", updateSiteSettings)
 		authed.GET("/collector-settings", collectorSettings)
 		authed.PUT("/collector-settings", updateCollectorSettings)
+		authed.GET("/attach-domain-settings", attachDomainSettings)
+		authed.PUT("/attach-domain-settings", updateAttachDomainSettings)
 		authed.GET("/forum-status", forumStatus)
 		authed.PUT("/forum-status", superAdminOnly, updateForumStatus)
 		authed.GET("/forum-levels", forumLevels)
@@ -249,6 +251,24 @@ func siteSettings(c *gin.Context) {
 
 func collectorSettings(c *gin.Context) {
 	RET.Success(c, 0, adminmodel.CollectorSettings(), nil)
+}
+
+func attachDomainSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.AttachDomainSettings(), nil)
+}
+
+func updateAttachDomainSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	enabled := adminBodyBool(adminBodyValue(c, body, "enabled"), true)
+	domain := adminBodyValue(c, body, "domain")
+	if !adminmodel.UpdateAttachDomainSettings(enabled, domain) {
+		RET.Fail(c, 400, nil, "附件域名格式错误：仅支持 http/https 域名，例如 https://attach.tuuz.cc")
+		return
+	}
+	RET.Success(c, 0, adminmodel.AttachDomainSettings(), "附件域名配置已保存")
 }
 
 func updateCollectorSettings(c *gin.Context) {

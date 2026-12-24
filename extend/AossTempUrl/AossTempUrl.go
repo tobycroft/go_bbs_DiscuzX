@@ -116,12 +116,13 @@ func cacheKey(bucket, hash string) string {
 
 // cachedURL 读取签好的临时地址；有效期由写入方的缓存 TTL 保证（始终短于签名有效期）。
 // 走 Redis + 进程内缓存，重启后不用重新向 AOSS 换取地址。
+// 缓存存 AOSS 原始地址，输出时按后台配置覆盖域名，切换开关后旧缓存立即生效。
 func cachedURL(key string) string {
 	u, ok := Cache.GetString(cacheURLKey + key)
 	if !ok {
 		return ""
 	}
-	return u
+	return rewriteDomain(u)
 }
 
 // storeURLWithKeep 按指定时长缓存签名 URL；调用方保证 keep 短于签名有效期。
@@ -202,7 +203,7 @@ func sign(hash, bucket string) string {
 		return ""
 	}
 	storeURL(key, u)
-	return u
+	return rewriteDomain(u)
 }
 
 // GetAvatarWithTTL 按指定签名有效期签发头像临时地址，供用户卡片使用。
@@ -226,7 +227,7 @@ func GetAvatarWithTTL(hash, avatarURL string, signTTL int) string {
 	}
 	if u := requestTempURL(hash, bucket, signTTL); u != "" {
 		storeURLWithKeep(key, u, signTTL-60)
-		return u
+		return rewriteDomain(u)
 	}
 	// 历史头像地址里的 bucket 段未必等于 AOSS 存储 bucket，回退默认 bucket。
 	if strings.TrimSpace(bucket) != "" {
@@ -236,7 +237,7 @@ func GetAvatarWithTTL(hash, avatarURL string, signTTL int) string {
 		}
 		if u := requestTempURL(hash, "", signTTL); u != "" {
 			storeURLWithKeep(fallbackKey, u, signTTL-60)
-			return u
+			return rewriteDomain(u)
 		}
 	}
 	return ""
@@ -416,6 +417,11 @@ func SignMany(refs []Ref) map[Ref]string {
 				out[ref] = u
 			}
 		}
+	}
+	// 统一在输出时覆盖域名，缓存里保留 AOSS 原始地址。
+	origin := attachDomainOrigin()
+	for ref, u := range out {
+		out[ref] = rewriteWithOrigin(u, origin)
 	}
 	return out
 }

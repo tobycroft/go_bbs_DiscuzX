@@ -39,3 +39,40 @@ func TestGetAvatarWithTTLEmptyHash(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeAttachDomain(t *testing.T) {
+	valid := map[string]string{
+		"attach.tuuz.cc":               "https://attach.tuuz.cc",
+		"https://attach.tuuz.cc":       "https://attach.tuuz.cc",
+		"https://attach.tuuz.cc/":      "https://attach.tuuz.cc",
+		" HTTPS://Attach.Tuuz.CC ":     "https://attach.tuuz.cc",
+		"http://127.0.0.1:8080":        "http://127.0.0.1:8080",
+		"https://cdn.example.com:8443": "https://cdn.example.com:8443",
+	}
+	for raw, want := range valid {
+		got, ok := NormalizeAttachDomain(raw)
+		if !ok || got != want {
+			t.Errorf("NormalizeAttachDomain(%q) = %q, %v; want %q, true", raw, got, ok, want)
+		}
+	}
+	invalid := []string{"", "   ", "ftp://attach.tuuz.cc", "https://attach.tuuz.cc/file", "https://attach.tuuz.cc?a=1", "https://user@attach.tuuz.cc", "attach tuuz.cc"}
+	for _, raw := range invalid {
+		if got, ok := NormalizeAttachDomain(raw); ok {
+			t.Errorf("NormalizeAttachDomain(%q) 应判为非法, got %q", raw, got)
+		}
+	}
+}
+
+func TestRewriteWithOrigin(t *testing.T) {
+	raw := "https://image.tuuz.cc:433/file/abc123.jpg?sign=xyz&ttl=100"
+	want := "https://attach.tuuz.cc/file/abc123.jpg?sign=xyz&ttl=100"
+	if got := rewriteWithOrigin(raw, "https://attach.tuuz.cc"); got != want {
+		t.Errorf("rewriteWithOrigin = %q; want %q", got, want)
+	}
+	if got := rewriteWithOrigin(raw, ""); got != raw {
+		t.Errorf("空 origin 应原样返回, got %q", got)
+	}
+	if got := rewriteWithOrigin("", "https://attach.tuuz.cc"); got != "" {
+		t.Errorf("空 URL 应返回空, got %q", got)
+	}
+}
