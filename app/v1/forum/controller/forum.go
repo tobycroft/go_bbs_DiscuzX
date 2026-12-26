@@ -94,6 +94,10 @@ func tree(c *gin.Context) {
 	viewer := model.NewViewer(uid)
 	versions := model.ForumNewThreadVersions()
 	seen := model.ForumReadVersions(uid)
+	// 游客没有已读记录、也无法清除提示，不计算未读新主题数。
+	if uid <= 0 {
+		versions = nil
+	}
 	for _, group := range list {
 		if forums, ok := group["forums"].([]map[string]interface{}); ok {
 			for _, forum := range forums {
@@ -208,7 +212,12 @@ func detail(c *gin.Context) {
 		RET.Fail(c, 403, forum, message)
 		return
 	}
-	decorateForumLevel(forum, viewer, model.ForumNewThreadVersions(), model.ForumReadVersions(uid))
+	// 游客没有已读记录、也无法清除提示，不计算未读新主题数。
+	versions := model.ForumNewThreadVersions()
+	if uid <= 0 {
+		versions = nil
+	}
+	decorateForumLevel(forum, viewer, versions, model.ForumReadVersions(uid))
 	forum["types"] = model.Api_types(fid)
 	RET.Success(c, 0, forum, nil)
 }
