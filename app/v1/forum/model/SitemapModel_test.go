@@ -94,6 +94,9 @@ func TestRobotsTxt(t *testing.T) {
 	if !strings.Contains(got, "User-agent: *\n") || !strings.Contains(got, "Disallow: /admin\n") {
 		t.Fatalf("robots.txt 内容异常:\n%s", got)
 	}
+	if !strings.Contains(got, "Allow: /sitemap\n") || !strings.Contains(got, "Allow: /robots.txt\n") {
+		t.Fatalf("robots.txt 应显式允许 sitemap 与 robots.txt:\n%s", got)
+	}
 	if !strings.Contains(got, "Sitemap: https://stb.tuuz.cc/sitemap.xml\n") {
 		t.Fatalf("robots.txt 未包含 sitemap 地址:\n%s", got)
 	}

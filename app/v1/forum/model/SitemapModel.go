@@ -422,7 +422,8 @@ func renderSitemapURLSet(base string, entries []SitemapURL) string {
 func RobotsTxt(base string) string {
 	base = strings.TrimRight(base, "/")
 	return "User-agent: *\n" +
-		"Allow: /\n" +
+		"Allow: /sitemap\n" +
+		"Allow: /robots.txt\n" +
 		"Disallow: /admin\n" +
 		"Disallow: /moderation\n" +
 		"Disallow: /user/\n" +
