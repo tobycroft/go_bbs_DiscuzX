@@ -35,11 +35,18 @@ func sitemapBaseURL(c *gin.Context) string {
 	return scheme + "://" + host
 }
 
+// 禁止浏览器/CDN 长期缓存 robots.txt 与 sitemap，每次回源读取后端 Redis 缓存。
+func setSitemapNoCache(c *gin.Context) {
+	c.Header("Cache-Control", "no-cache, max-age=0, must-revalidate")
+}
+
 func robotsTxt(c *gin.Context) {
+	setSitemapNoCache(c)
 	c.Data(200, "text/plain; charset=utf-8", []byte(forummodel.RobotsTxt(sitemapBaseURL(c))))
 }
 
 func sitemapIndex(c *gin.Context) {
+	setSitemapNoCache(c)
 	body, ok := forummodel.SitemapIndexXML(sitemapBaseURL(c))
 	if !ok {
 		c.String(503, "sitemap temporarily unavailable")
@@ -49,6 +56,7 @@ func sitemapIndex(c *gin.Context) {
 }
 
 func sitemapForums(c *gin.Context) {
+	setSitemapNoCache(c)
 	body, ok := forummodel.SitemapForumsXML(sitemapBaseURL(c))
 	if !ok {
 		c.String(503, "sitemap temporarily unavailable")
@@ -58,6 +66,7 @@ func sitemapForums(c *gin.Context) {
 }
 
 func sitemapThreads(c *gin.Context) {
+	setSitemapNoCache(c)
 	raw := strings.TrimSuffix(strings.TrimSpace(c.Param("page")), ".xml")
 	page, err := strconv.Atoi(raw)
 	if err != nil || page <= 0 {
