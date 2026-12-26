@@ -331,8 +331,17 @@ func updateSiteSettings(c *gin.Context) {
 	if v, ok := body["site_theme"]; ok && v != nil {
 		theme = fmt.Sprint(v)
 	}
-	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme) {
-		RET.Fail(c, 400, nil, "站点名称、Logo 或界面风格参数错误")
+	// 搜索引擎验证标签：未传该字段时保持原值，兼容旧客户端；传空字符串表示清空。
+	verifyMeta := adminmodel.SiteSettings()[SystemParamModel.SiteKeyVerifyMeta]
+	if v, ok := body[SystemParamModel.SiteKeyVerifyMeta]; ok && v != nil {
+		verifyMeta = fmt.Sprint(v)
+	} else if v, exists := c.GetPostForm(SystemParamModel.SiteKeyVerifyMeta); exists {
+		verifyMeta = v
+	} else if v, exists := c.GetQuery(SystemParamModel.SiteKeyVerifyMeta); exists {
+		verifyMeta = v
+	}
+	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta) {
+		RET.Fail(c, 400, nil, "站点名称、Logo、界面风格或搜索引擎验证标签参数错误")
 		return
 	}
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")

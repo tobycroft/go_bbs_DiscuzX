@@ -2,6 +2,8 @@ package SystemParamModel
 
 import (
 	"fmt"
+	"html"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -88,6 +90,8 @@ const (
 	SiteKeyFooter   = "site_footer"
 	// SiteKeyTheme 全站默认界面风格：default=现行样式，classic=老版 Discuz 风格。
 	SiteKeyTheme = "site_theme"
+	// SiteKeyVerifyMeta 搜索引擎站点验证 meta 标签，按行存储（仅保留 name/content 属性）。
+	SiteKeyVerifyMeta = "site_verify_meta"
 
 	// 注册 / 登录开关：缺省视为开启，兼容尚未写入这两个键的旧部署。
 	RegistrationKeyEnabled = "registration_enabled"
@@ -230,9 +234,87 @@ func SiteSettings() map[string]string {
 		"site_logo_hash":       logoHash,
 		"site_footer":          kv[SiteKeyFooter],
 		"site_theme":           NormalizeSiteTheme(kv[SiteKeyTheme]),
+		"site_verify_meta":     kv[SiteKeyVerifyMeta],
 		"registration_enabled": EnabledValue(EnabledFlag(kv[RegistrationKeyEnabled])),
 		"login_enabled":        EnabledValue(EnabledFlag(kv[LoginKeyEnabled])),
 	}
+}
+
+var (
+	verifyMetaTagRe  = regexp.MustCompile(`(?is)<meta\b[^>]*>`)
+	verifyMetaAttrRe = regexp.MustCompile(`(?is)([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
+	verifyMetaNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$`)
+)
+
+const (
+	verifyMetaMaxTags    = 20
+	verifyMetaMaxContent = 500
+)
+
+// NormalizeVerifyMeta 从后台输入中提取搜索引擎验证 meta 标签，统一归一为
+// <meta name="..." content="..." /> 每行一个；空输入表示清空。
+// 只保留 name/content 属性，避免后台写入脚本、刷新跳转等危险标签。
+func NormalizeVerifyMeta(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", true
+	}
+	tags := verifyMetaTagRe.FindAllString(raw, -1)
+	if len(tags) == 0 || len(tags) > verifyMetaMaxTags {
+		return "", false
+	}
+	type verifyMeta struct {
+		name    string
+		content string
+	}
+	seen := map[string]int{}
+	list := make([]verifyMeta, 0, len(tags))
+	for _, tag := range tags {
+		name, content := "", ""
+		for _, m := range verifyMetaAttrRe.FindAllStringSubmatch(tag, -1) {
+			key := strings.ToLower(strings.TrimSpace(m[1]))
+			val := m[2]
+			if val == "" {
+				val = m[3]
+			}
+			if val == "" {
+				val = m[4]
+			}
+			switch key {
+			case "name":
+				name = strings.TrimSpace(html.UnescapeString(val))
+			case "content":
+				content = strings.TrimSpace(html.UnescapeString(val))
+			}
+		}
+		if !verifyMetaNameRe.MatchString(name) || content == "" || len([]rune(content)) > verifyMetaMaxContent {
+			return "", false
+		}
+		for _, ch := range content {
+			if ch < 0x20 && ch != '\t' {
+				return "", false
+			}
+		}
+		if idx, ok := seen[name]; ok {
+			list[idx].content = content
+			continue
+		}
+		seen[name] = len(list)
+		list = append(list, verifyMeta{name: name, content: content})
+	}
+	lines := make([]string, 0, len(list))
+	for _, item := range list {
+		lines = append(lines, fmt.Sprintf(`<meta name="%s" content="%s" />`, escapeMetaAttr(item.name), escapeMetaAttr(item.content)))
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+func escapeMetaAttr(s string) string {
+	s = strings.ReplaceAll(s, "&", "&amp;")
+	s = strings.ReplaceAll(s, `"`, "&quot;")
+	s = strings.ReplaceAll(s, "<", "&lt;")
+	s = strings.ReplaceAll(s, ">", "&gt;")
+	return s
 }
 
 // Api_set_val 按主键 key 写入/更新 KV 参数（upsert），成功后失效参数快照缓存。
