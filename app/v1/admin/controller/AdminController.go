@@ -41,6 +41,10 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/attach-domain-settings", updateAttachDomainSettings)
 		authed.GET("/attach-link-settings", attachLinkSettings)
 		authed.PUT("/attach-link-settings", updateAttachLinkSettings)
+		authed.GET("/sitemap-settings", sitemapSettings)
+		authed.PUT("/sitemap-settings", updateSitemapSettings)
+		authed.GET("/sitemap-status", sitemapStatus)
+		authed.POST("/sitemap-refresh", sitemapRefreshNow)
 		authed.GET("/forum-status", forumStatus)
 		authed.PUT("/forum-status", superAdminOnly, updateForumStatus)
 		authed.GET("/forum-levels", forumLevels)
@@ -289,6 +293,48 @@ func updateAttachLinkSettings(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, adminmodel.AttachLinkSettings(), "附件链接有效期已保存")
+}
+
+func sitemapSettings(c *gin.Context) {
+	RET.Success(c, 0, forummodel.SitemapSettings(), nil)
+}
+
+func updateSitemapSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	ttl, err := strconv.Atoi(strings.TrimSpace(adminBodyValue(c, body, "cache_ttl")))
+	if err != nil || !forummodel.ValidSitemapTTL(ttl) {
+		RET.Fail(c, 400, nil, "缓存时长需为 60~604800 秒")
+		return
+	}
+	// 站点地址：未传时保持原值；传空字符串表示按请求域名自动生成。
+	baseURL := forummodel.SitemapBaseURL()
+	if v, ok := body["base_url"]; ok && v != nil {
+		baseURL = fmt.Sprint(v)
+	} else if v, exists := c.GetPostForm("base_url"); exists {
+		baseURL = v
+	} else if v, exists := c.GetQuery("base_url"); exists {
+		baseURL = v
+	}
+	if !forummodel.UpdateSitemapSettings(ttl, baseURL) {
+		RET.Fail(c, 400, nil, "站点地址格式错误：仅支持 http/https 地址，例如 https://stb.tuuz.cc")
+		return
+	}
+	RET.Success(c, 0, forummodel.SitemapSettings(), "Sitemap 设置已保存")
+}
+
+func sitemapStatus(c *gin.Context) {
+	RET.Success(c, 0, forummodel.SitemapStatus(), nil)
+}
+
+func sitemapRefreshNow(c *gin.Context) {
+	if !forummodel.RefreshSitemap() {
+		RET.Fail(c, 500, nil, "Sitemap 生成失败，请检查数据库连接")
+		return
+	}
+	RET.Success(c, 0, forummodel.SitemapStatus(), "Sitemap 已立即更新")
 }
 
 func updateCollectorSettings(c *gin.Context) {
