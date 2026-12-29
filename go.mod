@@ -7,7 +7,7 @@ require (
 	github.com/afocus/captcha v0.0.0-20261010084330-e33d8d71d730
 	github.com/bytedance/sonic v1.16.0
 	github.com/gin-contrib/cors v1.7.12
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-gonic/gin v1.13.0
 	github.com/go-redis/redis_rate/v10 v10.0.1
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
