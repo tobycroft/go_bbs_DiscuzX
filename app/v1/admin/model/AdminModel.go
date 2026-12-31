@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	forummodel "main.go/app/v1/forum/model"
 	"main.go/common/BaseModel/CommonModel"
@@ -11,9 +12,20 @@ import (
 	"main.go/common/BaseModel/SystemParamModel"
 	"main.go/config/app_conf"
 	"main.go/extend/AossTempUrl"
+	"main.go/extend/Cache"
 )
 
 const roleTable = "bbs_user_role"
+
+const (
+	adminMemberTotalCacheKey = "bbs_admin:member_total"
+	adminMemberTotalCacheTTL = 60 * time.Second
+)
+
+// InvalidateMemberTotalCache 在成员总数需要立即刷新时调用；平时由 TTL 自动过期。
+func InvalidateMemberTotalCache() {
+	Cache.Del(adminMemberTotalCacheKey)
+}
 
 func EnsureTables() {
 	_, _ = CommonModel.RawExec("CREATE TABLE IF NOT EXISTS bbs_user_level (uid BIGINT UNSIGNED NOT NULL PRIMARY KEY, level INT NOT NULL DEFAULT 1, updated_by BIGINT UNSIGNED NOT NULL DEFAULT 0, updated_at DATETIME NOT NULL, KEY idx_level (level)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4")
@@ -70,9 +82,26 @@ func ListUsers(keyword string, page, limit int64) ([]map[string]interface{}, int
 		kw := "%" + keyword + "%"
 		args = append(args, kw, kw)
 	}
+	// 无搜索条件的总数走 60 秒短缓存，避免每次翻页都扫 53 万行索引做精确 COUNT；
+	// 带关键词的搜索仍实时统计，保证结果准确。
+	cacheable := keyword == ""
 	var total int64
-	if raw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_member m WHERE "+where, args...); err == nil {
-		total, _ = strconv.ParseInt(strings.TrimSpace(fmt.Sprint(raw)), 10, 64)
+	totalCached := false
+	if cacheable {
+		if raw, ok := Cache.GetString(adminMemberTotalCacheKey); ok {
+			if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n >= 0 {
+				total = n
+				totalCached = true
+			}
+		}
+	}
+	if !totalCached {
+		if raw, err := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_member m WHERE "+where, args...); err == nil {
+			total, _ = strconv.ParseInt(strings.TrimSpace(fmt.Sprint(raw)), 10, 64)
+		}
+		if cacheable {
+			Cache.SetString(adminMemberTotalCacheKey, strconv.FormatInt(total, 10), adminMemberTotalCacheTTL)
+		}
 	}
 	pageCount := (total + limit - 1) / limit
 	queryArgs := append([]interface{}{}, args...)
