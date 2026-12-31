@@ -23,7 +23,8 @@ const (
 var (
 	guestbookHTMLTagRe   = regexp.MustCompile(`<[^>]*>`)
 	guestbookControlChar = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]`)
-	guestbookLikeEscape  = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	// 用 '!' 作为 LIKE 转义符，避开反斜杠在 MySQL 预处理语句与 Go 字符串中的歧义。
+	guestbookLikeEscape = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
 )
 
 // EnsureGuestbookTable 独立存储站长留言板反馈，不复用帖子/用户表。
@@ -127,7 +128,7 @@ func ListGuestbookMessages(keyword string, page, limit int64, markRead bool) ([]
 	if kw := strings.TrimSpace(keyword); kw != "" {
 		kw = guestbookLikeEscape.Replace(kw)
 		like := "%" + kw + "%"
-		where += " AND (contact LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR ip LIKE ? ESCAPE '\\')"
+		where += " AND (contact LIKE ? ESCAPE '!' OR content LIKE ? ESCAPE '!' OR ip LIKE ? ESCAPE '!')"
 		args = append(args, like, like, like)
 	}
 	var total int64

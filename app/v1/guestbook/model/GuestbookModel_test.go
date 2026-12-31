@@ -58,6 +58,12 @@ func TestSanitizeGuestbookInputSqlInjectionStaysLiteral(t *testing.T) {
 	}
 }
 
+func TestGuestbookLikeEscape(t *testing.T) {
+	if got := guestbookLikeEscape.Replace("a_b%c!d"); got != "a!_b!%c!!d" {
+		t.Errorf("LIKE 转义=%q", got)
+	}
+}
+
 func TestSanitizeIP(t *testing.T) {
 	if got := SanitizeIP("  203.0.113.1\x00 "); got != "203.0.113.1" {
 		t.Errorf("SanitizeIP=%q", got)
