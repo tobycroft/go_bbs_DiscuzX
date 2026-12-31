@@ -4,9 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/tobycroft/gorose-pro"
+	"main.go/common/BaseModel/CommonModel"
+	"main.go/config/app_conf"
 	"main.go/extend/Cache"
 	"main.go/tuuz"
 	"main.go/tuuz/Log"
@@ -133,7 +136,34 @@ func TokensByType(Type interface{}) []gorose.Data {
 	return rows
 }
 
-// Api_find 校验 uid+token；有效结果按哈希键缓存，避免每个接口请求都查一次 token 表。
+// isTokenExpired 按部署级 TokenTTL 判断会话是否过期。
+func isTokenExpired(issuedAt int64) bool {
+	ttl := int64(app_conf.TokenTTL / time.Second)
+	return issuedAt <= 0 || time.Now().Unix()-issuedAt > ttl
+}
+
+// deleteExpiredToken 清理单条过期会话及其校验缓存。
+func deleteExpiredToken(uid, token interface{}, cacheKey string) {
+	db := tuuz.Db().Table(table)
+	db.Where(map[string]interface{}{"uid": uid, "token": token})
+	if _, err := db.Delete(); err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+	}
+	if cacheKey != "" {
+		Cache.Del(cacheKey)
+	}
+}
+
+// CleanExpiredTokens 批量清理过期 token，避免 token 表无限增长。
+func CleanExpiredTokens() {
+	_, _ = CommonModel.RawExec(
+		"DELETE FROM "+table+" WHERE dateline < DATE_SUB(NOW(), INTERVAL ? SECOND)",
+		int64(app_conf.TokenTTL/time.Second),
+	)
+}
+
+// Api_find 校验 uid+token 并强制 TokenTTL 有效期；有效结果按哈希键缓存签发时间，
+// 缓存命中时同样校验 TTL，登出/改密或过期后都会立即失效。
 func Api_find(uid, token interface{}) gorose.Data {
 	uidStr := tokenField(uid)
 	tokenStr := tokenField(token)
@@ -141,39 +171,38 @@ func Api_find(uid, token interface{}) gorose.Data {
 		return nil
 	}
 	key := tokenCacheKey(uidStr, tokenStr)
-	if v, ok := Cache.GetString(key); ok && v == "1" {
-		return gorose.Data{"uid": uid, "token": token}
+	if v, ok := Cache.GetString(key); ok {
+		issuedAt, err := strconv.ParseInt(v, 10, 64)
+		if err == nil && !isTokenExpired(issuedAt) {
+			return gorose.Data{"uid": uid, "token": token}
+		}
+		Cache.Del(key)
 	}
-	db := tuuz.Db().Table(table)
-	where := map[string]interface{}{
-		"uid":   uid,
-		"token": token,
-	}
-	db.Where(where)
-	ret, err := db.First()
-	if err != nil {
-		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+	rows, err := CommonModel.RawQuery(
+		"SELECT uid, token, type, UNIX_TIMESTAMP(dateline) AS issued_at FROM "+table+
+			" WHERE uid = ? AND token = ? LIMIT 1", uid, token)
+	if err != nil || len(rows) == 0 {
 		return nil
 	}
-	if len(ret) > 0 {
-		Cache.SetString(key, "1", tokenCacheTTL)
+	issuedAt, _ := strconv.ParseInt(tokenField(rows[0]["issued_at"]), 10, 64)
+	if isTokenExpired(issuedAt) {
+		deleteExpiredToken(uid, token, key)
+		return nil
 	}
-	return ret
+	Cache.SetString(key, strconv.FormatInt(issuedAt, 10), tokenCacheTTL)
+	return gorose.Data(rows[0])
 }
 
 func Api_find_type(uid, token, Type interface{}) gorose.Data {
-	db := tuuz.Db().Table(table)
-	where := map[string]interface{}{
-		"uid":   uid,
-		"token": token,
-		"type":  Type,
-	}
-	db.Where(where)
-	ret, err := db.First()
-	if err != nil {
-		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+	rows, err := CommonModel.RawQuery(
+		"SELECT uid, token, type, UNIX_TIMESTAMP(dateline) AS issued_at FROM "+table+
+			" WHERE uid = ? AND token = ? AND type = ? LIMIT 1", uid, token, Type)
+	if err != nil || len(rows) == 0 {
 		return nil
-	} else {
-		return ret
 	}
+	issuedAt, _ := strconv.ParseInt(tokenField(rows[0]["issued_at"]), 10, 64)
+	if isTokenExpired(issuedAt) {
+		return nil
+	}
+	return gorose.Data(rows[0])
 }

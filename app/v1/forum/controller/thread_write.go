@@ -80,7 +80,7 @@ func create(c *gin.Context) {
 		RET.Fail(c, 400, nil, "标题不能为空且不超过 90 字")
 		return
 	}
-	htmlStr := AossTempUrl.Canonicalize(InputToStr(contentHTML))
+	htmlStr := forummodel.SanitizePostHTML(AossTempUrl.Canonicalize(InputToStr(contentHTML)))
 	if len(htmlStr) > 300000 {
 		RET.Fail(c, 400, nil, "正文过长")
 		return
@@ -114,7 +114,7 @@ func create(c *gin.Context) {
 
 	tid, err2 := forummodel.Tx_create_thread(uid, uname, f, typeid, typeName, titleStr, htmlStr, stripTags(htmlStr), readLevel, auditStatus, onlyAuthor)
 	if err2 != nil {
-		RET.Fail(c, 500, nil, "发布失败: "+err2.Error())
+		RET.Fail(c, 500, nil, "发布失败，请稍后重试")
 		return
 	}
 	echo := "发布成功"
@@ -142,7 +142,7 @@ func reply(c *gin.Context) {
 	if !ok {
 		return
 	}
-	htmlStr := AossTempUrl.Canonicalize(InputToStr(contentHTML))
+	htmlStr := forummodel.SanitizePostHTML(AossTempUrl.Canonicalize(InputToStr(contentHTML)))
 	if len(stripTags(htmlStr)) < 1 && !strings.Contains(htmlStr, "<img") {
 		RET.Fail(c, 400, nil, "回复内容不能为空")
 		return
@@ -168,7 +168,7 @@ func reply(c *gin.Context) {
 	quotePid, _ := strconv.ParseInt(c.PostForm("quote_pid"), 10, 64)
 	pid, err2 := forummodel.Tx_reply(tid, uid, uname, "", htmlStr, stripTags(htmlStr), quotePid, 0)
 	if err2 != nil {
-		RET.Fail(c, 500, nil, "回复失败: "+err2.Error())
+		RET.Fail(c, 500, nil, "回复失败，请稍后重试")
 		return
 	}
 	forummodel.InvalidateThread(tid)
@@ -296,7 +296,7 @@ func editThread(c *gin.Context) {
 		}
 	}
 	if contentHTML != "" {
-		htmlStr := AossTempUrl.Canonicalize(contentHTML)
+		htmlStr := forummodel.SanitizePostHTML(AossTempUrl.Canonicalize(contentHTML))
 		if len(htmlStr) > 300000 {
 			RET.Fail(c, 400, nil, "正文过长")
 			return

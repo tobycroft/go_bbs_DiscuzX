@@ -12,6 +12,7 @@ import (
 	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/common/BaseModel/TokenModel"
 	"main.go/extend/AossTempUrl"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
@@ -146,7 +147,7 @@ func space(c *gin.Context) {
 		return
 	}
 	beforeTid := queryInt(c, "before_tid")
-	list := forummodel.Api_list_by_author(uid, beforeTid, 20)
+	list := forummodel.FilterVisibleThreads(BaseController.AuthUID(c), forummodel.Api_list_by_author(uid, beforeTid, 20))
 	hasMore := false
 	if len(list) >= 20 {
 		hasMore = true
@@ -337,6 +338,8 @@ func updatePassword(c *gin.Context) {
 		RET.Fail(c, 500, nil, "保存失败")
 		return
 	}
+	// 修改密码后失效该账号全部会话，避免旧 token 被继续使用。
+	TokenModel.Api_delete(uid)
 	RET.Success(c, 0, nil, "密码已更新")
 }
 

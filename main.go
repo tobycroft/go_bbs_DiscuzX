@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/tobycroft/Calc"
+	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
 	"main.go/route"
 )
@@ -29,6 +30,8 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	go route.MainWsRouter()
+	// 启动时清理过期登录令牌，避免 token 表无限增长。
+	go TokenModel.CleanExpiredTokens()
 
 	mainroute := gin.Default()
 	// 留空表示不信任任何转发头，ClientIP 直接取连接地址。

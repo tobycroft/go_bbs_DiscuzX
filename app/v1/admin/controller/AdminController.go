@@ -33,6 +33,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/dashboard-settings", updateDashboardSettings)
 		authed.GET("/user-cache-settings", userCacheSettings)
 		authed.PUT("/user-cache-settings", updateUserCacheSettings)
+		authed.GET("/rate-limit-settings", rateLimitSettings)
+		authed.PUT("/rate-limit-settings", updateRateLimitSettings)
 		authed.POST("/user-cache-clear", clearUserCache)
 		authed.GET("/dashboard-refresh", dashboardRefreshStatus)
 		authed.POST("/dashboard-refresh", dashboardRefreshNow)
@@ -188,6 +190,45 @@ func updateUserCacheSettings(c *gin.Context) {
 	}
 	usermodel.RefreshUserCacheTTL()
 	RET.Success(c, 0, adminmodel.UserCacheSettings(), "用户信息缓存设置已保存")
+}
+
+// rateLimitSettings 读取全局限流配置（按 IP / 按单账号）。
+func rateLimitSettings(c *gin.Context) {
+	RET.Success(c, 0, SystemParamModel.RateLimitSettings(), nil)
+}
+
+// updateRateLimitSettings 更新全局限流配置。
+func updateRateLimitSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	enabled := adminBodyBool(adminBodyValue(c, body, "enabled"), SystemParamModel.RateLimitEnabled())
+	ipRaw := strings.TrimSpace(adminBodyValue(c, body, "ip_per_minute"))
+	ipPerMin := SystemParamModel.RateLimitIPPerMinute()
+	if ipRaw != "" {
+		n, err := strconv.Atoi(ipRaw)
+		if err != nil {
+			RET.Fail(c, 400, nil, "IP 限流需为 0~100000 的整数（0=不限制）")
+			return
+		}
+		ipPerMin = n
+	}
+	uidRaw := strings.TrimSpace(adminBodyValue(c, body, "uid_per_minute"))
+	uidPerMin := SystemParamModel.RateLimitUIDPerMinute()
+	if uidRaw != "" {
+		n, err := strconv.Atoi(uidRaw)
+		if err != nil {
+			RET.Fail(c, 400, nil, "单账号限流需为 0~100000 的整数（0=不限制）")
+			return
+		}
+		uidPerMin = n
+	}
+	if !SystemParamModel.UpdateRateLimitSettings(enabled, ipPerMin, uidPerMin) {
+		RET.Fail(c, 400, nil, "限流参数错误：每分钟上限需在 0~100000 之间")
+		return
+	}
+	RET.Success(c, 0, SystemParamModel.RateLimitSettings(), "限流设置已保存")
 }
 
 // clearUserCache 递增缓存代际，一次性让全部用户卡片缓存失效。

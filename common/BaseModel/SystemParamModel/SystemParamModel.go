@@ -11,6 +11,7 @@ import (
 
 	"github.com/tobycroft/gorose-pro"
 	"main.go/common/BaseModel/CommonModel"
+	"main.go/config/app_conf"
 	"main.go/extend/AossTempUrl"
 	"main.go/extend/Cache"
 	"main.go/tuuz"
@@ -109,6 +110,12 @@ const (
 	// 注册 / 登录开关：缺省视为开启，兼容尚未写入这两个键的旧部署。
 	RegistrationKeyEnabled = "registration_enabled"
 	LoginKeyEnabled        = "login_enabled"
+
+	// 全局限流配置：按 IP 与按单账号每分钟请求上限；0 表示该项不限制。
+	RateLimitKeyEnabled   = "rate_limit_enabled"
+	RateLimitKeyIPPerMin  = "rate_limit_ip_per_minute"
+	RateLimitKeyUIDPerMin = "rate_limit_uid_per_minute"
+	RateLimitMaxPerMinute = 100000
 )
 
 const (
@@ -557,6 +564,75 @@ func stringValue(v interface{}) string {
 	default:
 		return strings.TrimSpace(fmt.Sprint(x))
 	}
+}
+
+// RateLimitEnabled 全局限流总开关，缺省开启。
+func RateLimitEnabled() bool {
+	v := stringValue(Api_find_val(RateLimitKeyEnabled))
+	if v == "" {
+		return true
+	}
+	return v != "0" && !strings.EqualFold(v, "false")
+}
+
+// RateLimitIPPerMinute 单 IP 每分钟请求上限；缺省取部署级 SECURE_RATE_LIMIT_PER_MINUTE。
+func RateLimitIPPerMinute() int {
+	v := stringValue(Api_find_val(RateLimitKeyIPPerMin))
+	if v == "" {
+		return app_conf.RateLimitPerMinute
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > RateLimitMaxPerMinute {
+		return app_conf.RateLimitPerMinute
+	}
+	return n
+}
+
+// RateLimitUIDPerMinute 单账号每分钟请求上限；0 表示不限制，缺省关闭。
+func RateLimitUIDPerMinute() int {
+	v := stringValue(Api_find_val(RateLimitKeyUIDPerMin))
+	if v == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 || n > RateLimitMaxPerMinute {
+		return 0
+	}
+	return n
+}
+
+// RateLimitSettings 后台限流配置视图。
+func RateLimitSettings() map[string]interface{} {
+	return map[string]interface{}{
+		"enabled":        RateLimitEnabled(),
+		"ip_per_minute":  RateLimitIPPerMinute(),
+		"uid_per_minute": RateLimitUIDPerMinute(),
+		"whitelist_ips":  app_conf.WhitelistIPs,
+		"max_body_bytes": app_conf.MaxRequestBodySize,
+		"max_per_minute": RateLimitMaxPerMinute,
+	}
+}
+
+// UpdateRateLimitSettings 写入后台限流配置。
+func UpdateRateLimitSettings(enabled bool, ipPerMin, uidPerMin int) bool {
+	if ipPerMin < 0 || ipPerMin > RateLimitMaxPerMinute ||
+		uidPerMin < 0 || uidPerMin > RateLimitMaxPerMinute {
+		return false
+	}
+	on := "0"
+	if enabled {
+		on = "1"
+	}
+	if err := Api_set_val(RateLimitKeyEnabled, on); err != nil {
+		return false
+	}
+	if err := Api_set_val(RateLimitKeyIPPerMin, strconv.Itoa(ipPerMin)); err != nil {
+		return false
+	}
+	if err := Api_set_val(RateLimitKeyUIDPerMin, strconv.Itoa(uidPerMin)); err != nil {
+		return false
+	}
+	return true
 }
 
 // CollectorToken 返回后台配置的采集器令牌；为空时由调用方回退部署级配置。

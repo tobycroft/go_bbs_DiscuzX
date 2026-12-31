@@ -4,7 +4,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
-	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 	"net/http"
 	"strconv"
@@ -68,45 +67,4 @@ func post_auth(c *gin.Context) (ok bool, uid string, token string, debug string)
 	}
 	debug = c.PostForm("debug")
 	return
-}
-
-func LoginWSController() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		header_handler(c)
-		uid, ok := Input.Post("uid", c, false)
-		if !ok {
-			c.Abort()
-			return
-		}
-		ws, ok := c.GetPostForm("wskey")
-		if ok {
-			if ws == app_conf.WebsocketKey {
-				c.Next()
-				return
-			}
-		}
-		token, ok := Input.Post("token", c, false)
-		if !ok {
-			c.Abort()
-			return
-		}
-		debug, ok := c.GetPostForm("debug")
-		if ok && app_conf.Debug != "" && app_conf.TestMode {
-			if debug == app_conf.Debug {
-				c.Next()
-				return
-			}
-		}
-		if len(TokenModel.Api_find(uid, token)) > 0 {
-			if uidInt, parseErr := strconv.ParseInt(strings.TrimSpace(uid), 10, 64); parseErr == nil && uidInt > 0 {
-				markAuthUID(c, uidInt)
-			}
-			c.Next()
-			return
-		} else {
-			RET.Fail(c, -1, "Auth_fail", "未登录")
-			c.Abort()
-			return
-		}
-	}
 }

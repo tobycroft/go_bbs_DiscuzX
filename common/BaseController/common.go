@@ -21,7 +21,8 @@ func CorsController() gin.HandlerFunc {
 	conf := cors.DefaultConfig()
 	conf.AllowAllOrigins = true
 	conf.AllowHeaders = []string{"Origin", "Content-Type", "Accept", "uid", "token", "Authorization", "X-Requested-With"}
-	conf.AllowCredentials = true
+	// 鉴权走 uid/token 请求头而非 Cookie：必须关闭凭据放行，避免 "Allow-Origin: * + Allow-Credentials: true" 组合。
+	conf.AllowCredentials = false
 	conf.AllowMethods = []string{"POST", "GET", "OPTIONS", "PUT", "PATCH", "DELETE"}
 	conf.ExposeHeaders = []string{"X-Process-Time", "X-SQL-Time"}
 	return cors.New(conf)

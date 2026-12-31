@@ -82,7 +82,7 @@ func searchAll(c *gin.Context) {
 	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
 		limit = n
 	}
-	list := model.Search(keyword, fid, beforeTid, int64(limit+1))
+	list := model.FilterVisibleThreads(BaseController.AuthUID(c), model.Search(keyword, fid, beforeTid, int64(limit+1)))
 	hasMore := len(list) > limit
 	if hasMore {
 		list = list[:limit]
@@ -308,7 +308,7 @@ func searchForum(c *gin.Context) {
 	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
 		limit = n
 	}
-	list := model.Search(keyword, fid, beforeTid, int64(limit+1))
+	list := model.FilterVisibleThreads(BaseController.AuthUID(c), model.Search(keyword, fid, beforeTid, int64(limit+1)))
 	hasMore := false
 	if len(list) > limit {
 		hasMore = true

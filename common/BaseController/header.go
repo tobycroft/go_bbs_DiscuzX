@@ -11,12 +11,11 @@ import (
 )
 
 func header_handler(c *gin.Context) {
-	c.Header("Access-Control-Allow-Origin", c.Request.Header.Get("Origin"))
-	c.Header("Access-Control-Allow-Headers", "*")
-	c.Header("Access-Control-Allow-Credentials", "true")
-	c.Header("Access-Control-Max-Age", "3600")
-	c.Header("Access-Control-Allow-Methods:", "GET, POST, PATCH, PUT, DELETE")
-	c.Header("X-XSS-Protection", "1; mode=block")
+	// CORS 响应头由 CorsController 统一输出；此处不再回显 Origin 或放行凭据，避免 Cookie 跨站泄漏。
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Header("X-Frame-Options", "DENY")
+	c.Header("Referrer-Policy", "strict-origin-when-cross-origin")
+	c.Header("Content-Security-Policy", "frame-ancestors 'none'")
 	c.Header("S-P-I", c.ClientIP())
 	// 标准头便于经 CDN/Nginx 后核验 Gin 识别到的真实客户端 IP（S-P-* 可能被中间层隐藏）。
 	c.Header("X-Client-IP", c.ClientIP())

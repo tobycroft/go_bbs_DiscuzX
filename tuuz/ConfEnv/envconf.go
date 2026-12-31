@@ -32,7 +32,6 @@ var conf_mapping = []conf_item{
 	{"app", "Debug", "APP_DEBUG_KEY"},
 	{"app", "TestMode", "APP_TEST_MODE"},
 	{"app", "AppMode", "APP_MODE"},
-	{"app", "WebsocketKey", "APP_WEBSOCKET_KEY"},
 	// [database]
 	{"database", "need", "DB_NEED"},
 	{"database", "retry", "DB_RETRY"},

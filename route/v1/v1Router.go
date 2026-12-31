@@ -47,6 +47,5 @@ func V1Router(route *gin.RouterGroup) {
 	// 管理后台（登录态 + 管理员）
 	admincontroller.AdminController(route.Group("admin"))
 
-	// 上传（登录态）
-	usercontroller.UploadController(route.Group("upload"))
+	// 本站不提供 Upload 接口：图片与附件统一由 AOSS 远程上传校验。
 }

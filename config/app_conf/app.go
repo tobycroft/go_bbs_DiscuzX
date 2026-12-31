@@ -15,7 +15,6 @@ var Project = "tuuzgoweb"
 var Debug = ""
 var TestMode = false
 var AppMode = "release"
-var WebsocketKey = ""
 
 // AllowOrigins 是允许跨域的 Origin 白名单。留空表示不返回任何 CORS 头。
 var AllowOrigins []string
@@ -58,10 +57,6 @@ func _ready() {
 	if v := ConfEnv.Or(value["AppMode"], "APP_MODE"); v != "" {
 		AppMode = v
 	}
-	if v := ConfEnv.Or(value["WebsocketKey"], "APP_WEBSOCKET_KEY"); v != "" {
-		WebsocketKey = v
-	}
-
 	AllowOrigins = splitList(ConfEnv.Or(secure["AllowOrigins"], "SECURE_ALLOW_ORIGINS"))
 	TrustedProxies = splitList(ConfEnv.Or(secure["TrustedProxies"], "SECURE_TRUSTED_PROXIES"))
 	WhitelistIPs = splitList(ConfEnv.Or(secure["WhitelistIPs"], "SECURE_WHITELIST_IPS"))

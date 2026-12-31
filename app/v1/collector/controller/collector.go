@@ -80,7 +80,7 @@ func tidExists(c *gin.Context) {
 	}
 	missing, err := forummodel.MissingThreadTIDs(tids)
 	if err != nil {
-		RET.Fail(c, 500, nil, err.Error())
+		RET.Fail(c, 500, nil, "查询失败")
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{"missing": missing}, nil)
@@ -90,7 +90,7 @@ func tidExists(c *gin.Context) {
 func allTIDs(c *gin.Context) {
 	tids, err := forummodel.AllThreadTIDs()
 	if err != nil {
-		RET.Fail(c, 500, nil, err.Error())
+		RET.Fail(c, 500, nil, "查询失败")
 		return
 	}
 	c.JSON(200, gin.H{"code": 0, "data": gin.H{"tids": tids}, "echo": "成功"})

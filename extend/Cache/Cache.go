@@ -34,7 +34,15 @@ var (
 
 	hashMu    sync.Mutex
 	hashLocal = map[string]map[string]int64{} // key -> field -> 整数值
+
+	rateMu    sync.Mutex
+	rateLocal = map[string]rateEntry{} // 限流固定窗口计数（Redis 不可用时的本地降级）
 )
+
+type rateEntry struct {
+	count  int64
+	expire time.Time
+}
 
 const degradeWindow = 30 * time.Second
 
@@ -179,6 +187,41 @@ func Incr(key string) int64 {
 	next := prev.(int64) + 1
 	counts.Store(key, next)
 	return next
+}
+
+// IncrWithTTL 固定窗口计数自增，首次写入时设置 TTL；Redis 优先，不可用时退化为进程内计数。
+// 用于接口限流：key 需包含窗口编号，避免旧计数长期堆积。
+func IncrWithTTL(key string, ttl time.Duration) int64 {
+	if ttl <= 0 {
+		return 0
+	}
+	if redisOK() {
+		n, err := Redis.String_int64_incr(key, 1)
+		if err == nil {
+			if n == 1 {
+				_ = Redis.Expire(key, ttl)
+			}
+			return n
+		}
+		markDegrade()
+	}
+	now := time.Now()
+	rateMu.Lock()
+	defer rateMu.Unlock()
+	if len(rateLocal) > 20000 {
+		for k, v := range rateLocal {
+			if now.After(v.expire) {
+				delete(rateLocal, k)
+			}
+		}
+	}
+	e, ok := rateLocal[key]
+	if !ok || now.After(e.expire) {
+		e = rateEntry{expire: now.Add(ttl)}
+	}
+	e.count++
+	rateLocal[key] = e
+	return e.count
 }
 
 // Counter 读取版本号，不存在返回 0。

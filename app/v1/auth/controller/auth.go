@@ -1,6 +1,8 @@
 package controller
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -15,7 +17,6 @@ import (
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
 	"main.go/extend/AossCaptcha"
-	"main.go/tuuz/Calc"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
@@ -105,7 +106,7 @@ func AuthController(route *gin.RouterGroup) {
 func captcha(c *gin.Context) {
 	ident, image, err := AossCaptcha.Create()
 	if err != nil {
-		RET.Fail(c, 500, nil, "验证码生成失败: "+err.Error())
+		RET.Fail(c, 500, nil, "验证码生成失败")
 		return
 	}
 	RET.Success(c, 0, map[string]interface{}{
@@ -246,9 +247,13 @@ func logout(c *gin.Context) {
 	RET.Success(c, 0, nil, "已退出")
 }
 
-// issueToken 按登录渠道签发登录令牌
+// issueToken 按登录渠道签发登录令牌（crypto/rand 256 bit，避免可预测的 MD5 时间戳令牌）。
 func issueToken(uid interface{}, channel string) string {
-	token := Calc.GenerateToken()
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return ""
+	}
+	token := hex.EncodeToString(buf)
 	if !TokenModel.Api_insert(uid, token, channel) {
 		return ""
 	}
