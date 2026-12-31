@@ -60,13 +60,18 @@ func levelOf(kv map[string]string, key string) int {
 	return n
 }
 
-// ForumViewScope 返回版块可见范围：0 游客可见，1 登录用户可见，2 LV1+ 可见（默认 0）。
-func ForumViewScope(fid int64) int {
-	n, err := strconv.Atoi(strings.TrimSpace(levelKV()[fmt.Sprintf(viewScopeKey, fid)]))
+// ForumViewScopeFromKV 在已持有系统参数快照时读取版块可见范围，避免循环内重复读缓存。
+func ForumViewScopeFromKV(kv map[string]string, fid int64) int {
+	n, err := strconv.Atoi(strings.TrimSpace(kv[fmt.Sprintf(viewScopeKey, fid)]))
 	if err != nil || n < 0 || n > 2 {
 		return 0
 	}
 	return n
+}
+
+// ForumViewScope 返回版块可见范围：0 游客可见，1 登录用户可见，2 LV1+ 可见（默认 0）。
+func ForumViewScope(fid int64) int {
+	return ForumViewScopeFromKV(levelKV(), fid)
 }
 
 // SetForumViewScope 写入版块可见范围。
@@ -77,10 +82,14 @@ func SetForumViewScope(fid int64, scope int64) error {
 	return SystemParamModel.Api_set_val(fmt.Sprintf(viewScopeKey, fid), strconv.FormatInt(scope, 10))
 }
 
+// ForumLevelsFromKV 在已持有系统参数快照时读取版块等级门槛。
+func ForumLevelsFromKV(kv map[string]string, fid int64) (view, post, reply int) {
+	return levelOf(kv, fmt.Sprintf(viewLevelKey, fid)), levelOf(kv, fmt.Sprintf(postLevelKey, fid)), levelOf(kv, fmt.Sprintf(replyLevelKey, fid))
+}
+
 // ForumLevels 返回版块所需的看帖、发帖与回帖等级（默认 1 级）。
 func ForumLevels(fid int64) (view, post, reply int) {
-	kv := levelKV()
-	return levelOf(kv, fmt.Sprintf(viewLevelKey, fid)), levelOf(kv, fmt.Sprintf(postLevelKey, fid)), levelOf(kv, fmt.Sprintf(replyLevelKey, fid))
+	return ForumLevelsFromKV(levelKV(), fid)
 }
 
 // SetForumLevels 写入版块等级门槛。
@@ -112,13 +121,14 @@ func ForumLevelList() []map[string]interface{} {
 	if err != nil {
 		return []map[string]interface{}{}
 	}
+	kv := levelKV()
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		fid, _ := ToInt64Export(row["fid"])
-		view, post, reply := ForumLevels(fid)
+		view, post, reply := ForumLevelsFromKV(kv, fid)
 		out = append(out, map[string]interface{}{
 			"fid": fid, "name": row["name"],
-			"view_scope": ForumViewScope(fid),
+			"view_scope": ForumViewScopeFromKV(kv, fid),
 			"view_level": view, "post_level": post, "reply_level": reply,
 		})
 	}
@@ -161,9 +171,14 @@ func loadUserLevel(uid int64) int64 {
 	return level
 }
 
+// ForumAuditFromKV 在已持有系统参数快照时读取版块新帖审核开关。
+func ForumAuditFromKV(kv map[string]string, fid int64) bool {
+	return strings.TrimSpace(kv[fmt.Sprintf(auditLevelKey, fid)]) == "1"
+}
+
 // ForumAudit 版块新帖是否需要审核。
 func ForumAudit(fid int64) bool {
-	return strings.TrimSpace(levelKV()[fmt.Sprintf(auditLevelKey, fid)]) == "1"
+	return ForumAuditFromKV(levelKV(), fid)
 }
 
 // ForumAuditEnabledFIDs 返回当前启用了新帖审核的版块。
@@ -201,13 +216,14 @@ func ForumAuditList() []map[string]interface{} {
 	if err != nil {
 		return []map[string]interface{}{}
 	}
+	kv := levelKV()
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		fid, _ := ToInt64Export(row["fid"])
 		out = append(out, map[string]interface{}{
 			"fid":               fid,
 			"name":              row["name"],
-			"audit_new_threads": ForumAudit(fid),
+			"audit_new_threads": ForumAuditFromKV(kv, fid),
 		})
 	}
 	return out
