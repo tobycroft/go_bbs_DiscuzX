@@ -246,7 +246,7 @@ const (
 	// Bing 的 Meta Description 舒适区约为 50-160 字符；中文按字符计留出安全余量，统一归一到 70-120 字符。
 	seoDescriptionMin        = 70
 	seoDescriptionMax        = 120
-	seoDescriptionSupplement = "提供版块讨论、主题发帖、经验分享与问答互动，欢迎浏览热门内容并参与交流，一起发现有价值的信息与观点，共建活跃友好的讨论氛围，欢迎分享你的见解与实践经验。"
+	seoDescriptionSupplement = "搜同-亚洲大型同志论坛（www.stboy.net）原版内容镜像归档，按原站版块与主题结构保存公开帖子，供不便访问原站的用户浏览查阅；本站仅作镜像备份，不发布原创内容、不提供注册与发帖服务。"
 )
 
 // spiderMetaDescription 组合站点描述、站点名称与页面摘要，归一到 Bing 推荐长度区间。
