@@ -120,6 +120,19 @@ func Api_insert(uid, token, Type interface{}) bool {
 	}
 }
 
+// TokensByType 返回指定登录渠道（token.type）下的全部会话记录。
+// 用于管理员按渠道单会话互斥：只检查同渠道令牌，不影响其他渠道的登录态。
+func TokensByType(Type interface{}) []gorose.Data {
+	db := tuuz.Db().Table(table)
+	db.Where(map[string]interface{}{"type": Type})
+	rows, err := db.Get()
+	if err != nil {
+		Log.DBrrsql(err, db, tuuz.FUNCTION_ALL())
+		return nil
+	}
+	return rows
+}
+
 // Api_find 校验 uid+token；有效结果按哈希键缓存，避免每个接口请求都查一次 token 表。
 func Api_find(uid, token interface{}) gorose.Data {
 	uidStr := tokenField(uid)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -18,6 +19,80 @@ import (
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
+
+const (
+	// 登录渠道：token.type 区分 PC 控制台与手机端控制台，实现按渠道单管理员在线。
+	LoginChannelWeb    = "web"
+	LoginChannelMobile = "mobile"
+)
+
+// adminLoginMu 串行化进程内的管理员登录互斥，避免并发登录同时通过检查。
+var adminLoginMu sync.Mutex
+
+// normalizeLoginChannel 将登录端归一为 web / mobile 两个独立渠道。
+// 未传 client 时默认 web，保持现有 PC 前端行为不变；历史 token.type="app" 仍可由 Api_find 正常校验。
+func normalizeLoginChannel(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "mobile", "app", "ios", "android", "flutter":
+		return LoginChannelMobile
+	default:
+		return LoginChannelWeb
+	}
+}
+
+type loginSession struct {
+	uid   int64
+	token string
+}
+
+type loginSessionStore interface {
+	byChannel(channel string) []loginSession
+	delete(uid int64, token string) bool
+}
+
+type dbLoginSessionStore struct{}
+
+func (dbLoginSessionStore) byChannel(channel string) []loginSession {
+	rows := TokenModel.TokensByType(channel)
+	out := make([]loginSession, 0, len(rows))
+	for _, row := range rows {
+		uid, err := strconv.ParseInt(strings.TrimSpace(fmt.Sprint(row["uid"])), 10, 64)
+		if err != nil || uid <= 0 {
+			continue
+		}
+		token := fmt.Sprint(row["token"])
+		if token == "" {
+			continue
+		}
+		out = append(out, loginSession{uid: uid, token: token})
+	}
+	return out
+}
+
+func (dbLoginSessionStore) delete(uid int64, token string) bool {
+	return TokenModel.Api_delete_token(uid, token)
+}
+
+// revokeChannelAdminSessions 清理指定渠道内所有管理员会话（含同一管理员的旧令牌）。
+// 普通用户会话与其他渠道令牌一律不动：PC 与手机端各自只允许一个管理员在线，但互不踢下线。
+func revokeChannelAdminSessions(store loginSessionStore, channel string, isAdmin func(int64) bool) []loginSession {
+	roleCache := make(map[int64]bool)
+	revoked := make([]loginSession, 0)
+	for _, session := range store.byChannel(channel) {
+		admin, ok := roleCache[session.uid]
+		if !ok {
+			admin = isAdmin(session.uid)
+			roleCache[session.uid] = admin
+		}
+		if !admin {
+			continue
+		}
+		if store.delete(session.uid, session.token) {
+			revoked = append(revoked, session)
+		}
+	}
+	return revoked
+}
 
 func AuthController(route *gin.RouterGroup) {
 	route.Any("/captcha", captcha)
@@ -85,10 +160,12 @@ func register(c *gin.Context) {
 	}
 	model.CountInsert(uid)
 	model.ProfileInsert(uid)
-	token := issueToken(uid)
+	channel := normalizeLoginChannel(c.PostForm("client"))
+	token := issueToken(uid, channel)
 	RET.Success(c, 0, map[string]interface{}{
-		"uid":   uid,
-		"token": token,
+		"uid":     uid,
+		"token":   token,
+		"channel": channel,
 	}, nil)
 }
 
@@ -133,12 +210,21 @@ func login(c *gin.Context) {
 		RET.Fail(c, 403, nil, "论坛已关闭，仅管理员可登录")
 		return
 	}
+	channel := normalizeLoginChannel(c.PostForm("client"))
+	// 管理员登录按渠道单会话互斥：PC 端只与 PC 端互斥，手机端只与手机端互斥。
+	// 在签发新令牌之前执行，避免把本次新登录一并踢掉。
+	if adminmodel.IsAdmin(uidInt) {
+		adminLoginMu.Lock()
+		revokeChannelAdminSessions(dbLoginSessionStore{}, channel, adminmodel.IsAdmin)
+		adminLoginMu.Unlock()
+	}
 	model.Api_update_lastvisit(uid)
 	adminmodel.RecordLogin(uidInt, fmt.Sprint(user["username"]), c.ClientIP(), c.GetHeader("User-Agent"))
-	token := issueToken(uid)
+	token := issueToken(uid, channel)
 	RET.Success(c, 0, map[string]interface{}{
-		"uid":   uid,
-		"token": token,
+		"uid":     uid,
+		"token":   token,
+		"channel": channel,
 		"profile": map[string]interface{}{
 			"uid":        uid,
 			"username":   user["username"],
@@ -160,10 +246,10 @@ func logout(c *gin.Context) {
 	RET.Success(c, 0, nil, "已退出")
 }
 
-// issueToken 签发登录令牌
-func issueToken(uid interface{}) string {
+// issueToken 按登录渠道签发登录令牌
+func issueToken(uid interface{}, channel string) string {
 	token := Calc.GenerateToken()
-	if !TokenModel.Api_insert(uid, token, "app") {
+	if !TokenModel.Api_insert(uid, token, channel) {
 		return ""
 	}
 	return token
