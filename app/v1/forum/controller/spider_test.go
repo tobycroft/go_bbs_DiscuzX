@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	systemparam "main.go/common/BaseModel/SystemParamModel"
 )
 
 var metaDescriptionRe = regexp.MustCompile(`<meta name="description" content="([^"]*)">`)
@@ -221,5 +222,49 @@ func TestSpiderRespondUncacheableByCDN(t *testing.T) {
 	}
 	if got := w.Header().Get("Vary"); got != "User-Agent" {
 		t.Errorf("Vary=%q, want User-Agent", got)
+	}
+}
+
+func TestSpiderSEOConfigRendering(t *testing.T) {
+	site := spiderSiteInfo{
+		name:        "搜同社区",
+		description: "搜同社区是一个开放的讨论社区，欢迎浏览版块、发表主题并参与交流分享。",
+		seo: map[string]string{
+			systemparam.SeoKeySiteURL:        "https://stboy.tuuz.fun",
+			systemparam.SeoKeyLanguage:       "en-US",
+			systemparam.SeoKeyKeywords:       "discuz, bbs, 论坛",
+			systemparam.SeoKeyTitleSeparator: "|",
+			systemparam.SeoKeyICP:            "京ICP备12345678号",
+		},
+	}
+	page := spiderHTMLPageWithSite(site, "https://demo.test", site.titleSuffix("帖子标题"), "摘要",
+		site.canonicalOrigin("https://demo.test")+"/thread/1", "<h1>帖子标题</h1>")
+	for _, want := range []string{
+		`<html lang="en-US">`,
+		`<meta name="language" content="en-US">`,
+		`<meta http-equiv="content-language" content="en-US">`,
+		`<title>帖子标题 | 搜同社区</title>`,
+		`<meta name="keywords" content="discuz, bbs, 论坛">`,
+		`rel="canonical" href="https://stboy.tuuz.fun/thread/1"`,
+		`<a href="https://stboy.tuuz.fun/">搜同社区</a>`,
+		`京ICP备12345678号`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("SEO 配置未生效，页面缺少 %q", want)
+		}
+	}
+	if got := site.titleSuffix("版块名"); got != "版块名 | 搜同社区" {
+		t.Errorf("titleSuffix=%q", got)
+	}
+	site.seo[systemparam.SeoKeyTitleSeparator] = "_"
+	if got := site.titleSuffix("版块名"); got != "版块名_搜同社区" {
+		t.Errorf("下划线分隔符 titleSuffix=%q", got)
+	}
+	if site.canonicalOrigin("https://demo.test") != "https://stboy.tuuz.fun" {
+		t.Error("canonicalOrigin 应优先使用后台规范地址")
+	}
+	fallback := spiderSiteInfo{name: "站点", description: "描述"}
+	if fallback.canonicalOrigin("https://demo.test") != "https://demo.test" || fallback.language() != "zh-CN" {
+		t.Error("未配置 SEO 时应回退请求域名与 zh-CN")
 	}
 }

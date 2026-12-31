@@ -160,18 +160,20 @@ func spiderRespond(c *gin.Context, status int, body string) {
 	c.String(status, body)
 }
 
-// spiderSiteInfo 保存后台配置的站点名称、SEO 描述与搜索引擎验证标签，
+// spiderSiteInfo 保存后台配置的站点名称、SEO 描述、搜索引擎验证标签与 SEO 专项设置，
 // 所有 simple HTML 页面统一带上，避免首页/帖子页缺少站点标识与 description。
 type spiderSiteInfo struct {
 	name        string
 	description string
 	verifyMeta  string
+	seo         map[string]string
 }
 
 func defaultSpiderSiteInfo() spiderSiteInfo {
 	return spiderSiteInfo{
 		name:        systemparam.DefaultSiteName,
 		description: systemparam.DefaultSiteDescription,
+		seo:         systemparam.SEOSettings(),
 	}
 }
 
@@ -181,7 +183,55 @@ func loadSpiderSiteInfo() spiderSiteInfo {
 		name:        settings["site_name"],
 		description: settings["site_description"],
 		verifyMeta:  settings["site_verify_meta"],
+		seo:         systemparam.SEOSettings(),
 	}
+}
+
+func (s spiderSiteInfo) seoValue(key, fallback string) string {
+	if v := strings.TrimSpace(s.seo[key]); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// canonicalOrigin 返回用于 canonical、站内链接与页脚链接的站点地址；
+// 后台未配置规范地址时按请求域名推导，兼容 demo 与正式站共用同一套代码。
+func (s spiderSiteInfo) canonicalOrigin(requestOrigin string) string {
+	if v := strings.TrimSpace(s.seo[systemparam.SeoKeySiteURL]); v != "" {
+		return v
+	}
+	return requestOrigin
+}
+
+func (s spiderSiteInfo) language() string {
+	return s.seoValue(systemparam.SeoKeyLanguage, systemparam.DefaultSiteLanguage)
+}
+
+func (s spiderSiteInfo) separator() string {
+	return s.seoValue(systemparam.SeoKeyTitleSeparator, systemparam.DefaultTitleSeparator)
+}
+
+func (s spiderSiteInfo) supplement() string {
+	return s.seoValue(systemparam.SeoKeyDescSupplement, seoDescriptionSupplement)
+}
+
+func (s spiderSiteInfo) titleSuffix(title string) string {
+	if title == "" {
+		return s.name
+	}
+	sep := s.separator()
+	if sep == "_" || sep == "·" {
+		return title + sep + s.name
+	}
+	return title + " " + sep + " " + s.name
+}
+
+func (s spiderSiteInfo) intLimit(key string, min, max, def int) int {
+	n, ok := systemparam.NormalizeSpiderLimit(s.seo[key], min, max, def)
+	if !ok {
+		return def
+	}
+	return n
 }
 
 // spiderHTMLPage 输出完整的 SEO simple HTML：
@@ -240,7 +290,7 @@ func spiderMetaDescription(site spiderSiteInfo, pageSummary string) string {
 	}
 	for n := len([]rune(desc)); n < seoDescriptionMin; {
 		remain := seoDescriptionMin - n
-		sup := []rune(seoDescriptionSupplement)
+		sup := []rune(site.supplement())
 		if remain > len(sup) {
 			remain = len(sup)
 		}
@@ -265,15 +315,21 @@ func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, can
 		title = site.name
 	}
 	description = spiderMetaDescription(site, description)
+	lang := html.EscapeString(site.language())
+	origin = site.canonicalOrigin(origin)
 	var b strings.Builder
-	b.WriteString("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n")
+	b.WriteString("<!DOCTYPE html>\n<html lang=\"" + lang + "\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
-	b.WriteString("<meta name=\"language\" content=\"zh-CN\">\n")
-	b.WriteString("<meta http-equiv=\"content-language\" content=\"zh-CN\">\n")
+	b.WriteString("<meta name=\"language\" content=\"" + lang + "\">\n")
+	b.WriteString("<meta http-equiv=\"content-language\" content=\"" + lang + "\">\n")
 	b.WriteString("<title>" + html.EscapeString(title) + "</title>\n")
 	b.WriteString("<meta name=\"description\" content=\"" + html.EscapeString(description) + "\">\n")
+	if keywords := strings.TrimSpace(site.seo[systemparam.SeoKeyKeywords]); keywords != "" {
+		b.WriteString("<meta name=\"keywords\" content=\"" + html.EscapeString(keywords) + "\">\n")
+	}
 	if canonical != "" {
+		// 调用方已用 canonicalOrigin 生成 canonical（含路径），此处直接输出，避免丢失路径。
 		b.WriteString("<link rel=\"canonical\" href=\"" + html.EscapeString(canonical) + "\">\n")
 	}
 	if site.verifyMeta != "" {
@@ -283,7 +339,11 @@ func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, can
 	b.WriteString("\n</head>\n<body>\n")
 	b.WriteString(body)
 	b.WriteString("\n<footer class=\"site-footer\"><a href=\"" + html.EscapeString(origin+"/") + "\">" +
-		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description) + "</footer>\n")
+		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description))
+	if icp := strings.TrimSpace(site.seo[systemparam.SeoKeyICP]); icp != "" {
+		b.WriteString(" · " + html.EscapeString(icp))
+	}
+	b.WriteString("</footer>\n")
 	b.WriteString("</body>\n</html>\n")
 	return b.String()
 }
@@ -296,7 +356,7 @@ func spiderNotFound(c *gin.Context) {
 
 func spiderNotFoundWithSite(c *gin.Context, site spiderSiteInfo) {
 	body := "<h1>页面未找到</h1>\n<p>该页面不存在或已被删除。</p>\n"
-	page := spiderHTMLPageWithSite(site, spiderOrigin(c), "页面未找到 - "+site.name, "", "", body)
+	page := spiderHTMLPageWithSite(site, spiderOrigin(c), site.titleSuffix("页面未找到"), "", "", body)
 	spiderRespond(c, http.StatusNotFound, page)
 }
 
@@ -324,8 +384,8 @@ func spiderHome(c *gin.Context) {
 		spiderNotFound(c)
 		return
 	}
-	origin := spiderOrigin(c)
 	site := loadSpiderSiteInfo()
+	origin := site.canonicalOrigin(spiderOrigin(c))
 	forums := forummodel.LoadSpiderHome()
 	var b strings.Builder
 	b.WriteString("<h1>" + html.EscapeString(site.name) + "</h1>\n")
@@ -353,12 +413,16 @@ func spiderForum(c *gin.Context) {
 		spiderNotFound(c)
 		return
 	}
-	origin := spiderOrigin(c)
 	site := loadSpiderSiteInfo()
+	origin := site.canonicalOrigin(spiderOrigin(c))
 	name, items := forummodel.LoadSpiderForum(fid)
 	if name == "" {
 		spiderNotFound(c)
 		return
+	}
+	if max := site.intLimit(systemparam.SeoKeyForumTopicsLimit,
+		systemparam.SpiderForumTopicsMin, systemparam.SpiderForumTopicsMax, systemparam.DefaultSpiderForumTopics); len(items) > max {
+		items = items[:max]
 	}
 	var b strings.Builder
 	b.WriteString("<h1>" + html.EscapeString(name) + "</h1>\n<ul>\n")
@@ -369,7 +433,7 @@ func spiderForum(c *gin.Context) {
 			" · 回复 " + strconv.FormatInt(item.Replies, 10) + "</span></li>\n")
 	}
 	b.WriteString("</ul>\n")
-	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, name+" - "+site.name, name+" 主题列表", origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, site.titleSuffix(name), name+" 主题列表", origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
 }
 
 func spiderThread(c *gin.Context) {
@@ -382,19 +446,24 @@ func spiderThread(c *gin.Context) {
 		spiderNotFound(c)
 		return
 	}
-	origin := spiderOrigin(c)
 	site := loadSpiderSiteInfo()
+	origin := site.canonicalOrigin(spiderOrigin(c))
 	data := forummodel.LoadSpiderThread(tid)
 	if data == nil {
 		spiderNotFound(c)
 		return
+	}
+	posts := data.Posts
+	if max := site.intLimit(systemparam.SeoKeyThreadPostsLimit,
+		systemparam.SpiderThreadPostsMin, systemparam.SpiderThreadPostsMax, systemparam.DefaultSpiderThreadPosts) + 1; len(posts) > max {
+		posts = posts[:max]
 	}
 
 	// 一次性批量签发正文与附件里所有 aoss://bucket/md5 引用；MD5 已在 Redis 原始数据中，
 	// 这里不做任何 MD5 计算，命中缓存时零外部请求。
 	refs := []AossTempUrl.Ref{}
 	refs = append(refs, AossTempUrl.RefsInHTML(data.ContentHTML)...)
-	for _, p := range data.Posts {
+	for _, p := range posts {
 		refs = append(refs, AossTempUrl.RefsInHTML(p.ContentHTML)...)
 	}
 	for _, a := range data.Attachments {
@@ -417,7 +486,7 @@ func spiderThread(c *gin.Context) {
 		" · 浏览：" + strconv.FormatInt(data.Views, 10) + "</p>\n")
 	b.WriteString("<article class=\"post\">" + rewrite(data.ContentHTML) + "</article>\n")
 
-	for i, p := range data.Posts {
+	for i, p := range posts {
 		// 首帖正文已输出，避免搜索引擎看到重复内容；楼层仅输出回复。
 		if p.Position <= 1 {
 			continue
@@ -454,5 +523,5 @@ func spiderThread(c *gin.Context) {
 		}
 		summary = data.Title + "：" + string(runes)
 	}
-	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, data.Title+" - "+site.name, summary, canonical, b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, site.titleSuffix(data.Title), summary, canonical, b.String()))
 }

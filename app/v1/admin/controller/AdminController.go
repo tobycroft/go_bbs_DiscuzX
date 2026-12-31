@@ -35,6 +35,8 @@ func AdminController(route *gin.RouterGroup) {
 		authed.POST("/dashboard-refresh", dashboardRefreshNow)
 		authed.GET("/site-settings", siteSettings)
 		authed.PUT("/site-settings", updateSiteSettings)
+		authed.GET("/seo-settings", seoSettings)
+		authed.PUT("/seo-settings", updateSEOSettings)
 		authed.GET("/collector-settings", collectorSettings)
 		authed.PUT("/collector-settings", updateCollectorSettings)
 		authed.GET("/attach-domain-settings", attachDomainSettings)
@@ -401,6 +403,51 @@ func updateSiteSettings(c *gin.Context) {
 		return
 	}
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")
+}
+
+// seoSettings 返回 SEO 专项配置，供后台「SEO 设置」面板回显。
+func seoSettings(c *gin.Context) {
+	RET.Success(c, 0, adminmodel.SEOSettings(), nil)
+}
+
+// seoParam 按 JSON body → 表单 → Query 顺序读取字段；未传时保持原值，兼容旧客户端。
+func seoParam(c *gin.Context, body map[string]interface{}, key, fallback string) string {
+	if v, ok := body[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	if v, exists := c.GetPostForm(key); exists {
+		return v
+	}
+	if v, exists := c.GetQuery(key); exists {
+		return v
+	}
+	return fallback
+}
+
+func updateSEOSettings(c *gin.Context) {
+	var body map[string]interface{}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		body = map[string]interface{}{}
+	}
+	current := adminmodel.SEOSettings()
+	get := func(key string) string {
+		return seoParam(c, body, key, current[key])
+	}
+	if !adminmodel.UpdateSEOSettings(
+		get(SystemParamModel.SeoKeySiteURL),
+		get(SystemParamModel.SeoKeyLanguage),
+		get(SystemParamModel.SeoKeyKeywords),
+		get(SystemParamModel.SeoKeyTitleSeparator),
+		get(SystemParamModel.SeoKeyDescSupplement),
+		get(SystemParamModel.SeoKeyICP),
+		get(SystemParamModel.SeoKeyRobotsExtra),
+		get(SystemParamModel.SeoKeyForumTopicsLimit),
+		get(SystemParamModel.SeoKeyThreadPostsLimit),
+	) {
+		RET.Fail(c, 400, nil, "SEO 设置参数错误：请检查站点地址、语言、标题分隔符、ICP、robots 规则或输出上限")
+		return
+	}
+	RET.Success(c, 0, adminmodel.SEOSettings(), "SEO 设置已保存")
 }
 
 // forumStatus 论坛开闭状态与注册/登录开关，供后台面板回显。

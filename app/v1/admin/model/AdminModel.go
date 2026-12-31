@@ -440,6 +440,71 @@ func SiteSettings() map[string]string {
 	return SystemParamModel.SiteSettings()
 }
 
+// SEOSettings 读取 SEO 专项配置（规范域名、语言、关键词、标题分隔符、描述补充、ICP、robots 与输出上限）。
+func SEOSettings() map[string]string {
+	return SystemParamModel.SEOSettings()
+}
+
+// UpdateSEOSettings 校验并写入全部 SEO 专项配置；任一字段非法则不落库。
+// 空字符串表示清空（语言/分隔符/描述补充/输出上限回退默认值）。
+func UpdateSEOSettings(siteURL, language, keywords, separator, supplement, icp, robotsExtra, forumLimit, threadLimit string) bool {
+	normURL, ok := SystemParamModel.NormalizeSiteURL(siteURL)
+	if !ok {
+		return false
+	}
+	normLang, ok := SystemParamModel.NormalizeSiteLanguage(language)
+	if !ok {
+		return false
+	}
+	normKeywords, ok := SystemParamModel.NormalizeSiteKeywords(keywords)
+	if !ok {
+		return false
+	}
+	normSep, ok := SystemParamModel.NormalizeTitleSeparator(separator)
+	if !ok {
+		return false
+	}
+	normSupplement, ok := SystemParamModel.NormalizeDescSupplement(supplement)
+	if !ok {
+		return false
+	}
+	normICP, ok := SystemParamModel.NormalizeSiteICP(icp)
+	if !ok {
+		return false
+	}
+	normRobots, ok := SystemParamModel.NormalizeRobotsExtra(robotsExtra)
+	if !ok {
+		return false
+	}
+	normForum, ok := SystemParamModel.NormalizeSpiderLimit(forumLimit,
+		SystemParamModel.SpiderForumTopicsMin, SystemParamModel.SpiderForumTopicsMax, SystemParamModel.DefaultSpiderForumTopics)
+	if !ok {
+		return false
+	}
+	normThread, ok := SystemParamModel.NormalizeSpiderLimit(threadLimit,
+		SystemParamModel.SpiderThreadPostsMin, SystemParamModel.SpiderThreadPostsMax, SystemParamModel.DefaultSpiderThreadPosts)
+	if !ok {
+		return false
+	}
+	values := map[string]string{
+		SystemParamModel.SeoKeySiteURL:          normURL,
+		SystemParamModel.SeoKeyLanguage:         normLang,
+		SystemParamModel.SeoKeyKeywords:         normKeywords,
+		SystemParamModel.SeoKeyTitleSeparator:   normSep,
+		SystemParamModel.SeoKeyDescSupplement:   normSupplement,
+		SystemParamModel.SeoKeyICP:              normICP,
+		SystemParamModel.SeoKeyRobotsExtra:      normRobots,
+		SystemParamModel.SeoKeyForumTopicsLimit: strconv.Itoa(normForum),
+		SystemParamModel.SeoKeyThreadPostsLimit: strconv.Itoa(normThread),
+	}
+	for key, val := range values {
+		if err := SystemParamModel.Api_set_val(key, val); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // UpdateSiteSettings 校验并写入站点名称、SEO 描述、Logo、Footer、界面风格与搜索引擎验证 meta 标签。
 // Logo 走 AOSS 上传时只存 hash，展示时由前端按 hash 现签临时地址，避免临时 URL 过期。
 func UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta, description string) bool {

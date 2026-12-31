@@ -421,7 +421,8 @@ func renderSitemapURLSet(base string, entries []SitemapURL) string {
 // RobotsTxt 动态生成 robots.txt，指向当前 sitemap 索引。
 func RobotsTxt(base string) string {
 	base = strings.TrimRight(base, "/")
-	return "User-agent: *\n" +
+	var b strings.Builder
+	b.WriteString("User-agent: *\n" +
 		"Allow: /sitemap\n" +
 		"Allow: /robots.txt\n" +
 		"Disallow: /admin\n" +
@@ -429,9 +430,17 @@ func RobotsTxt(base string) string {
 		"Disallow: /user/\n" +
 		"Disallow: /notifications\n" +
 		"Disallow: /post\n" +
-		"Disallow: /search\n" +
-		"\n" +
-		"Sitemap: " + base + "/sitemap.xml\n"
+		"Disallow: /search\n")
+	// 后台自定义 robots 规则追加在内置规则之后、Sitemap 声明之前；
+	// 归一化已拒绝 sitemap: 行，避免覆盖官方 Sitemap 地址。
+	extra := strings.TrimSpace(SystemParamModel.SEOSettings()[SystemParamModel.SeoKeyRobotsExtra])
+	if extra != "" {
+		b.WriteString("\n# custom rules\n")
+		b.WriteString(extra)
+		b.WriteString("\n")
+	}
+	b.WriteString("\nSitemap: " + base + "/sitemap.xml\n")
+	return b.String()
 }
 
 // SitemapStatus 后台展示当前缓存与刷新状态。

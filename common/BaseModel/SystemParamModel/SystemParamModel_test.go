@@ -59,3 +59,54 @@ func TestNormalizeVerifyMeta(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeSEOSettings(t *testing.T) {
+	if got, ok := NormalizeSiteURL("  HTTPS://StBoy.Tuuz.Fun/  "); !ok || got != "https://stboy.tuuz.fun" {
+		t.Fatalf("NormalizeSiteURL = (%q,%v)", got, ok)
+	}
+	if got, ok := NormalizeSiteURL(""); !ok || got != "" {
+		t.Fatalf("空站点地址应允许并按请求域名推导，got=(%q,%v)", got, ok)
+	}
+	for _, bad := range []string{"ftp://a.com", "https://a.com/thread/1", "https://a.com/?x=1", "javascript:alert(1)", "//a.com"} {
+		if _, ok := NormalizeSiteURL(bad); ok {
+			t.Fatalf("非法站点地址 %q 应被拒绝", bad)
+		}
+	}
+	if got, ok := NormalizeSiteLanguage(""); !ok || got != DefaultSiteLanguage {
+		t.Fatalf("空语言应回退默认，got=(%q,%v)", got, ok)
+	}
+	if got, ok := NormalizeSiteLanguage("en-US"); !ok || got != "en-US" {
+		t.Fatalf("en-US 应通过，got=(%q,%v)", got, ok)
+	}
+	if _, ok := NormalizeSiteLanguage("zh CN<script>"); ok {
+		t.Fatal("非法语言标签应被拒绝")
+	}
+	for _, want := range []string{"-", "|", "·", "_", "—"} {
+		if got, ok := NormalizeTitleSeparator(want); !ok || got != want {
+			t.Fatalf("分隔符 %q 应通过，got=(%q,%v)", want, got, ok)
+		}
+	}
+	if _, ok := NormalizeTitleSeparator("<script>"); ok {
+		t.Fatal("非法分隔符应被拒绝")
+	}
+	if got, ok := NormalizeDescSupplement(""); !ok || got != DefaultDescSupplement {
+		t.Fatalf("空补充文案应回退默认，got=(%q,%v)", got, ok)
+	}
+	if _, ok := NormalizeSiteICP("京ICP备12345678号<script>"); ok {
+		t.Fatal("含 HTML 的 ICP 应被拒绝")
+	}
+	if got, ok := NormalizeRobotsExtra("Disallow: /foo\n\n# comment\nAllow: /foo/bar"); !ok || got != "Disallow: /foo\n# comment\nAllow: /foo/bar" {
+		t.Fatalf("robots 附加规则归一失败，got=(%q,%v)", got, ok)
+	}
+	for _, bad := range []string{"Sitemap: https://evil.com/s.xml", "Disallow: /<script>", "Disallow: /a\x00b"} {
+		if _, ok := NormalizeRobotsExtra(bad); ok {
+			t.Fatalf("非法 robots 规则 %q 应被拒绝", bad)
+		}
+	}
+	if got, ok := NormalizeSpiderLimit("", 10, 100, 100); !ok || got != 100 {
+		t.Fatalf("空上限应回退默认，got=(%d,%v)", got, ok)
+	}
+	if _, ok := NormalizeSpiderLimit("5", 10, 100, 100); ok {
+		t.Fatal("低于范围的上限应被拒绝")
+	}
+}
