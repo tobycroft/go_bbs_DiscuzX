@@ -1,0 +1,24 @@
+{
+  "extends": "./node_modules/@assemblyscript/wasi-shim/asconfig.json",
+  "options": {
+    "lib": "./node_modules/@assemblyscript/wasi-shim/assembly",
+    "use": [
+      "ASC_WASI=1",
+      "abort=abort_proc_exit",
+      "trace=wasi_trace",
+      "seed=wasi_seed",
+      "console=wasi_console",
+      "crypto=wasi_crypto",
+      "performance=wasi_performance",
+      "process=wasi_process",
+      "Date=wasi_Date"
+    ]
+  },
+  "targets": {
+    "release": {
+      "outFile": "build/spider-split.wasm",
+      "optimizeLevel": 3,
+      "shrinkLevel": 1
+    }
+  }
+}

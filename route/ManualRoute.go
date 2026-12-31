@@ -12,4 +12,6 @@ you can register every each route on here
 func ManRoute(r *gin.Engine) {
 	// robots.txt / sitemap 由 Nginx 反代到后端动态生成，不走 /v1 前缀。
 	forumcontroller.SitemapController(r)
+	// /v1/spider/* 未命中路由时返回带完整 SEO 标签的 404 HTML，而非 Gin 默认纯文本。
+	r.NoRoute(forumcontroller.SpiderNoRoute)
 }

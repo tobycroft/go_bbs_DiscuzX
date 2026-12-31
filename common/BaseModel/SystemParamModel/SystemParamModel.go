@@ -88,6 +88,8 @@ const (
 	SiteKeyLogo     = "site_logo"
 	SiteKeyLogoHash = "site_logo_hash"
 	SiteKeyFooter   = "site_footer"
+	// SiteKeyDescription 站点 SEO 描述，用于 Spider simple HTML 与 SPA 的 meta description。
+	SiteKeyDescription = "site_description"
 	// SiteKeyTheme 全站默认界面风格：default=现行样式，classic=老版 Discuz 风格。
 	SiteKeyTheme = "site_theme"
 	// SiteKeyVerifyMeta 搜索引擎站点验证 meta 标签，按行存储（仅保留 name/content 属性）。
@@ -99,9 +101,10 @@ const (
 )
 
 const (
-	DefaultSiteName   = "DiscuzX 社区"
-	DefaultSiteLogo   = ""
-	DefaultSiteFooter = ""
+	DefaultSiteName        = "DiscuzX 社区"
+	DefaultSiteDescription = "一个专注于分享与交流的论坛社区"
+	DefaultSiteLogo        = ""
+	DefaultSiteFooter      = ""
 
 	ThemeDefault = "default"
 	ThemeClassic = "classic"
@@ -214,12 +217,16 @@ func LoginEnabled() bool {
 	return EnabledFlag(stringValue(Api_find_val(LoginKeyEnabled)))
 }
 
-// SiteSettings 读取站点名称、Logo 与页脚；Logo 存 AOSS hash 时按 hash 现签临时地址。
+// SiteSettings 读取站点名称、SEO 描述、Logo 与页脚；Logo 存 AOSS hash 时按 hash 现签临时地址。
 func SiteSettings() map[string]string {
 	kv := Api_KV()
 	name := kv[SiteKeyName]
 	if name == "" {
 		name = DefaultSiteName
+	}
+	description := kv[SiteKeyDescription]
+	if description == "" {
+		description = DefaultSiteDescription
 	}
 	logo := kv[SiteKeyLogo]
 	logoHash := strings.ToLower(strings.TrimSpace(kv[SiteKeyLogoHash]))
@@ -230,6 +237,7 @@ func SiteSettings() map[string]string {
 	}
 	return map[string]string{
 		"site_name":            name,
+		"site_description":     description,
 		"site_logo":            logo,
 		"site_logo_hash":       logoHash,
 		"site_footer":          kv[SiteKeyFooter],
@@ -238,6 +246,19 @@ func SiteSettings() map[string]string {
 		"registration_enabled": EnabledValue(EnabledFlag(kv[RegistrationKeyEnabled])),
 		"login_enabled":        EnabledValue(EnabledFlag(kv[LoginKeyEnabled])),
 	}
+}
+
+// NormalizeSiteDescription 校验并归一站点 SEO 描述：最多 300 字符，空白与换行折叠为空格。
+// 空值返回默认描述，保证 Spider/SPA 的 meta description 始终非空（Bing 诊断要求）。
+func NormalizeSiteDescription(raw string) (string, bool) {
+	raw = strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
+	if raw == "" {
+		return DefaultSiteDescription, true
+	}
+	if len([]rune(raw)) > 300 {
+		return "", false
+	}
+	return raw, true
 }
 
 var (

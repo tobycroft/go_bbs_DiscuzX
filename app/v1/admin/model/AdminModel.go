@@ -440,9 +440,9 @@ func SiteSettings() map[string]string {
 	return SystemParamModel.SiteSettings()
 }
 
-// UpdateSiteSettings 校验并写入站点名称、Logo、Footer、界面风格与搜索引擎验证 meta 标签。
+// UpdateSiteSettings 校验并写入站点名称、SEO 描述、Logo、Footer、界面风格与搜索引擎验证 meta 标签。
 // Logo 走 AOSS 上传时只存 hash，展示时由前端按 hash 现签临时地址，避免临时 URL 过期。
-func UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta string) bool {
+func UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta, description string) bool {
 	name = strings.TrimSpace(name)
 	logo = strings.TrimSpace(logo)
 	logoHash = strings.ToLower(strings.TrimSpace(logoHash))
@@ -452,6 +452,10 @@ func UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta string) 
 		return false
 	}
 	if name == "" || len([]rune(name)) > 60 || len([]rune(logo)) > 500 || len([]rune(footer)) > 2000 {
+		return false
+	}
+	normalizedDesc, ok := SystemParamModel.NormalizeSiteDescription(description)
+	if !ok {
 		return false
 	}
 	normalizedVerifyMeta, ok := SystemParamModel.NormalizeVerifyMeta(verifyMeta)
@@ -479,6 +483,9 @@ func UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta string) 
 		return false
 	}
 	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyFooter, footer); err != nil {
+		return false
+	}
+	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyDescription, normalizedDesc); err != nil {
 		return false
 	}
 	if err := SystemParamModel.Api_set_val(SystemParamModel.SiteKeyVerifyMeta, normalizedVerifyMeta); err != nil {

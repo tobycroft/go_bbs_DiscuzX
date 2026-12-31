@@ -1,5 +1,7 @@
 /conf.ini
 /.env
+/deploy/fastedge-spider/node_modules/
+/deploy/fastedge-spider/build/
 /.idea/UniappProjectData.xml
 /log/
 /.idea/MarsCodeWorkspaceAppSettings.xml

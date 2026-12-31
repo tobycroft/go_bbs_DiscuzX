@@ -1,0 +1,14 @@
+{
+  "name": "gcore-fastedge-spider-split",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "asc assembly/index.ts --target release"
+  },
+  "devDependencies": {
+    "@assemblyscript/wasi-shim": "^0.1.0",
+    "@gcoredev/proxy-wasm-sdk-as": "^1.0.2",
+    "assemblyscript": "^0.28.21"
+  }
+}

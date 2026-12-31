@@ -377,8 +377,10 @@ func updateSiteSettings(c *gin.Context) {
 	if v, ok := body["site_theme"]; ok && v != nil {
 		theme = fmt.Sprint(v)
 	}
-	// 搜索引擎验证标签：未传该字段时保持原值，兼容旧客户端；传空字符串表示清空。
-	verifyMeta := adminmodel.SiteSettings()[SystemParamModel.SiteKeyVerifyMeta]
+	// 搜索引擎验证标签与站点 SEO 描述：未传该字段时保持原值，兼容旧客户端；
+	// 传空字符串时验证标签清空、描述回退默认值。
+	current := adminmodel.SiteSettings()
+	verifyMeta := current[SystemParamModel.SiteKeyVerifyMeta]
 	if v, ok := body[SystemParamModel.SiteKeyVerifyMeta]; ok && v != nil {
 		verifyMeta = fmt.Sprint(v)
 	} else if v, exists := c.GetPostForm(SystemParamModel.SiteKeyVerifyMeta); exists {
@@ -386,8 +388,16 @@ func updateSiteSettings(c *gin.Context) {
 	} else if v, exists := c.GetQuery(SystemParamModel.SiteKeyVerifyMeta); exists {
 		verifyMeta = v
 	}
-	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta) {
-		RET.Fail(c, 400, nil, "站点名称、Logo、界面风格或搜索引擎验证标签参数错误")
+	description := current[SystemParamModel.SiteKeyDescription]
+	if v, ok := body[SystemParamModel.SiteKeyDescription]; ok && v != nil {
+		description = fmt.Sprint(v)
+	} else if v, exists := c.GetPostForm(SystemParamModel.SiteKeyDescription); exists {
+		description = v
+	} else if v, exists := c.GetQuery(SystemParamModel.SiteKeyDescription); exists {
+		description = v
+	}
+	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta, description) {
+		RET.Fail(c, 400, nil, "站点名称、SEO 描述、Logo、界面风格或搜索引擎验证标签参数错误")
 		return
 	}
 	RET.Success(c, 0, adminmodel.SiteSettings(), "站点设置已保存")

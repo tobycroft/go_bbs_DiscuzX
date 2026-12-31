@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	forummodel "main.go/app/v1/forum/model"
+	systemparam "main.go/common/BaseModel/SystemParamModel"
 	"main.go/extend/AossTempUrl"
 )
 
@@ -55,6 +56,57 @@ func SpiderController(router *gin.RouterGroup) {
 	spider.GET("/", spiderHome)
 	spider.GET("/forum/:fid", spiderForum)
 	spider.GET("/thread/:tid", spiderThread)
+	// 旧 Discuz 链接（/forum.php?mod=viewthread&tid=... 等）由 Nginx 按 UA 重写到此，
+	// 解析 mod/tid/fid 后复用同一套 simple HTML 输出。
+	spider.GET("/legacy", spiderLegacy)
+}
+
+// parseLegacyTarget 解析旧 Discuz 查询参数为目标类型与数字 ID。
+func parseLegacyTarget(mod, tid, fid string) (string, int64) {
+	switch strings.ToLower(strings.TrimSpace(mod)) {
+	case "viewthread":
+		if id, err := strconv.ParseInt(strings.TrimSpace(tid), 10, 64); err == nil && id > 0 {
+			return "thread", id
+		}
+	case "forumdisplay":
+		if id, err := strconv.ParseInt(strings.TrimSpace(fid), 10, 64); err == nil && id > 0 {
+			return "forum", id
+		}
+	}
+	return "", 0
+}
+
+func spiderLegacy(c *gin.Context) {
+	if !spiderGuard(c) {
+		spiderNotFound(c)
+		return
+	}
+	kind, id := parseLegacyTarget(c.Query("mod"), c.Query("tid"), c.Query("fid"))
+	switch kind {
+	case "thread":
+		c.Params = gin.Params{{Key: "tid", Value: strconv.FormatInt(id, 10)}}
+		spiderThread(c)
+	case "forum":
+		c.Params = gin.Params{{Key: "fid", Value: strconv.FormatInt(id, 10)}}
+		spiderForum(c)
+	default:
+		spiderHome(c)
+	}
+}
+
+// SpiderNoRoute 注册在 Engine.NoRoute：Gin 的 catch-all 不能与同组静态路由共存，
+// 因此由 NoRoute 兜底所有未命中的 /v1/spider/* 请求，统一返回带完整 SEO 标签的 404 HTML，
+// 避免默认纯文本 404 触发 Bing 的 Title/Description/Language/H1 全缺失。
+func isSpiderPath(path string) bool {
+	return path == "/v1/spider" || strings.HasPrefix(path, "/v1/spider/")
+}
+
+func SpiderNoRoute(c *gin.Context) {
+	if isSpiderPath(c.Request.URL.Path) {
+		spiderNotFound(c)
+		return
+	}
+	c.Status(http.StatusNotFound)
 }
 
 // IsSpiderUA 判断 User-Agent 是否属于已知搜索引擎爬虫。
@@ -71,12 +123,9 @@ func IsSpiderUA(ua string) bool {
 	return false
 }
 
+// spiderGuard 只判断 UA；拒绝时由调用方统一输出带完整 SEO 标签的 404 HTML。
 func spiderGuard(c *gin.Context) bool {
-	if !IsSpiderUA(c.GetHeader("User-Agent")) {
-		c.String(http.StatusNotFound, "not found")
-		return false
-	}
-	return true
+	return IsSpiderUA(c.GetHeader("User-Agent"))
 }
 
 func spiderOrigin(c *gin.Context) string {
@@ -103,27 +152,92 @@ func spiderRespond(c *gin.Context, status int, body string) {
 	// 原始数据仍在 Redis 缓存中，回源成本很低（~30ms）。
 	c.Header("Cache-Control", "private, no-store, must-revalidate")
 	c.Header("Vary", "User-Agent")
-	c.Header("X-Robots-Tag", "index, follow")
+	if status >= 400 {
+		c.Header("X-Robots-Tag", "noindex, follow")
+	} else {
+		c.Header("X-Robots-Tag", "index, follow")
+	}
 	c.String(status, body)
 }
 
+// spiderSiteInfo 保存后台配置的站点名称、SEO 描述与搜索引擎验证标签，
+// 所有 simple HTML 页面统一带上，避免首页/帖子页缺少站点标识与 description。
+type spiderSiteInfo struct {
+	name        string
+	description string
+	verifyMeta  string
+}
+
+func defaultSpiderSiteInfo() spiderSiteInfo {
+	return spiderSiteInfo{
+		name:        systemparam.DefaultSiteName,
+		description: systemparam.DefaultSiteDescription,
+	}
+}
+
+func loadSpiderSiteInfo() spiderSiteInfo {
+	settings := systemparam.SiteSettings()
+	return spiderSiteInfo{
+		name:        settings["site_name"],
+		description: settings["site_description"],
+		verifyMeta:  settings["site_verify_meta"],
+	}
+}
+
+// spiderHTMLPage 输出完整的 SEO simple HTML：
+// html lang + language/content-language meta（覆盖 Bing 的 Meta Language 检查）、
+// title、description、canonical、后台验证标签、正文与带站点名称/描述的 footer。
+// title/description 为空时回退站点名称/描述，保证四项核心 SEO 标签永不缺失。
 func spiderHTMLPage(origin, title, description, canonical, body string) string {
+	return spiderHTMLPageWithSite(loadSpiderSiteInfo(), origin, title, description, canonical, body)
+}
+
+func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, canonical, body string) string {
+	if site.name == "" {
+		site.name = systemparam.DefaultSiteName
+	}
+	if site.description == "" {
+		site.description = systemparam.DefaultSiteDescription
+	}
+	if title == "" {
+		title = site.name
+	}
+	if description == "" {
+		description = site.description
+	}
 	var b strings.Builder
 	b.WriteString("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	b.WriteString("<meta name=\"language\" content=\"zh-CN\">\n")
+	b.WriteString("<meta http-equiv=\"content-language\" content=\"zh-CN\">\n")
 	b.WriteString("<title>" + html.EscapeString(title) + "</title>\n")
-	if description != "" {
-		b.WriteString("<meta name=\"description\" content=\"" + html.EscapeString(description) + "\">\n")
-	}
+	b.WriteString("<meta name=\"description\" content=\"" + html.EscapeString(description) + "\">\n")
 	if canonical != "" {
 		b.WriteString("<link rel=\"canonical\" href=\"" + html.EscapeString(canonical) + "\">\n")
 	}
-	b.WriteString(`<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.7;max-width:920px;margin:0 auto;padding:24px;color:#222}h1{font-size:24px}a{color:#165dff}img{max-width:100%;height:auto}.meta{color:#666;font-size:13px}.post{border-top:1px solid #e5e7eb;padding:18px 0}.floor{color:#888;font-size:12px;margin-right:8px}</style>`)
+	if site.verifyMeta != "" {
+		b.WriteString(site.verifyMeta + "\n")
+	}
+	b.WriteString(`<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.7;max-width:920px;margin:0 auto;padding:24px;color:#222}h1{font-size:24px}a{color:#165dff}img{max-width:100%;height:auto}.meta,.site-desc,.site-footer{color:#666;font-size:13px}.post{border-top:1px solid #e5e7eb;padding:18px 0}.floor{color:#888;font-size:12px;margin-right:8px}.site-desc{margin:4px 0 20px}.site-footer{margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb}</style>`)
 	b.WriteString("\n</head>\n<body>\n")
 	b.WriteString(body)
-	b.WriteString("\n</body>\n</html>\n")
+	b.WriteString("\n<footer class=\"site-footer\"><a href=\"" + html.EscapeString(origin+"/") + "\">" +
+		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description) + "</footer>\n")
+	b.WriteString("</body>\n</html>\n")
 	return b.String()
+}
+
+// spiderNotFound 统一 404/非法参数响应：仍是完整 simple HTML（含 title/description/language/h1），
+// 而不是纯文本或空 body，避免搜索引擎诊断报四类标签同时缺失。
+func spiderNotFound(c *gin.Context) {
+	spiderNotFoundWithSite(c, loadSpiderSiteInfo())
+}
+
+func spiderNotFoundWithSite(c *gin.Context, site spiderSiteInfo) {
+	body := "<h1>页面未找到</h1>\n<p>该页面不存在或已被删除。</p>\n"
+	page := spiderHTMLPageWithSite(site, spiderOrigin(c), "页面未找到 - "+site.name, site.description, "", body)
+	spiderRespond(c, http.StatusNotFound, page)
 }
 
 // spiderSanitizeHTML 只保留静态可读内容，去掉脚本与事件属性，避免把可执行内容交给搜索引擎。
@@ -147,12 +261,16 @@ func spiderDateFormat(s string) string {
 
 func spiderHome(c *gin.Context) {
 	if !spiderGuard(c) {
+		spiderNotFound(c)
 		return
 	}
 	origin := spiderOrigin(c)
+	site := loadSpiderSiteInfo()
 	forums := forummodel.LoadSpiderHome()
 	var b strings.Builder
-	b.WriteString("<h1>论坛首页</h1>\n<ul>\n")
+	b.WriteString("<h1>" + html.EscapeString(site.name) + "</h1>\n")
+	b.WriteString("<p class=\"site-desc\">" + html.EscapeString(site.description) + "</p>\n")
+	b.WriteString("<ul>\n")
 	for _, f := range forums {
 		b.WriteString("<li><a href=\"" + html.EscapeString(origin+"/forum/"+strconv.FormatInt(f.Fid, 10)) + "\">" +
 			html.EscapeString(f.Name) + "</a>")
@@ -162,22 +280,24 @@ func spiderHome(c *gin.Context) {
 		b.WriteString("</li>\n")
 	}
 	b.WriteString("</ul>\n")
-	spiderRespond(c, http.StatusOK, spiderHTMLPage(origin, "论坛首页", "论坛版块列表", origin+"/", b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, site.name, site.description, origin+"/", b.String()))
 }
 
 func spiderForum(c *gin.Context) {
 	if !spiderGuard(c) {
+		spiderNotFound(c)
 		return
 	}
 	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
 	if err != nil || fid <= 0 {
-		spiderRespond(c, http.StatusNotFound, "")
+		spiderNotFound(c)
 		return
 	}
 	origin := spiderOrigin(c)
+	site := loadSpiderSiteInfo()
 	name, items := forummodel.LoadSpiderForum(fid)
 	if name == "" {
-		spiderRespond(c, http.StatusNotFound, "")
+		spiderNotFound(c)
 		return
 	}
 	var b strings.Builder
@@ -189,22 +309,24 @@ func spiderForum(c *gin.Context) {
 			" · 回复 " + strconv.FormatInt(item.Replies, 10) + "</span></li>\n")
 	}
 	b.WriteString("</ul>\n")
-	spiderRespond(c, http.StatusOK, spiderHTMLPage(origin, name+" - 论坛版块", name+" 主题列表", origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, name+" - "+site.name, site.description, origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
 }
 
 func spiderThread(c *gin.Context) {
 	if !spiderGuard(c) {
+		spiderNotFound(c)
 		return
 	}
 	tid, err := strconv.ParseInt(c.Param("tid"), 10, 64)
 	if err != nil || tid <= 0 {
-		spiderRespond(c, http.StatusNotFound, "")
+		spiderNotFound(c)
 		return
 	}
 	origin := spiderOrigin(c)
+	site := loadSpiderSiteInfo()
 	data := forummodel.LoadSpiderThread(tid)
 	if data == nil {
-		spiderRespond(c, http.StatusNotFound, "")
+		spiderNotFound(c)
 		return
 	}
 
@@ -262,12 +384,7 @@ func spiderThread(c *gin.Context) {
 		b.WriteString("</ul>\n")
 	}
 
-	description := data.Title
-	if text := strings.TrimSpace(stripTags(data.ContentHTML)); text != "" {
-		if len(text) > 200 {
-			text = text[:200]
-		}
-		description = text
-	}
-	spiderRespond(c, http.StatusOK, spiderHTMLPage(origin, data.Title, description, canonical, b.String()))
+	// 帖子页同时带 thread title（title + h1）与后台配置的站点名称和 description
+	// （title 后缀、meta description、footer），保证 Bing 诊断四项标签齐全。
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, data.Title+" - "+site.name, site.description, canonical, b.String()))
 }

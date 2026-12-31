@@ -40,10 +40,56 @@ func TestSpiderSanitizeHTML(t *testing.T) {
 }
 
 func TestSpiderHTMLPage(t *testing.T) {
-	page := spiderHTMLPage("https://b.tuuz.cc", "标题 <A>", "描述", "https://b.tuuz.cc/thread/1", "<h1>内容</h1>")
-	for _, want := range []string{"<!DOCTYPE html>", "标题 &lt;A&gt;", `rel="canonical" href="https://b.tuuz.cc/thread/1"`, "<h1>内容</h1>"} {
+	site := spiderSiteInfo{
+		name:        "搜同社区",
+		description: "搜同社区站点描述",
+		verifyMeta:  `<meta name="google-site-verification" content="abc" />`,
+	}
+	page := spiderHTMLPageWithSite(site, "https://b.tuuz.cc", "标题 <A> - 搜同社区", "搜同社区站点描述", "https://b.tuuz.cc/thread/1", "<h1>内容</h1>")
+	for _, want := range []string{
+		"<!DOCTYPE html>", `<html lang="zh-CN">`,
+		`<meta name="language" content="zh-CN">`,
+		`<meta http-equiv="content-language" content="zh-CN">`,
+		"标题 &lt;A&gt; - 搜同社区",
+		`<meta name="description" content="搜同社区站点描述">`,
+		`rel="canonical" href="https://b.tuuz.cc/thread/1"`,
+		`<meta name="google-site-verification" content="abc" />`,
+		"<h1>内容</h1>",
+		`<footer class="site-footer"><a href="https://b.tuuz.cc/">搜同社区</a> · 搜同社区站点描述</footer>`,
+	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("页面缺少 %q", want)
+		}
+	}
+}
+
+func TestSpiderHTMLPageFallbackSiteInfo(t *testing.T) {
+	// title/description 为空或站点信息缺失时也必须输出非空四项 SEO 标签。
+	page := spiderHTMLPageWithSite(spiderSiteInfo{}, "https://b.tuuz.cc", "", "", "", "<h1>正文</h1>")
+	for _, want := range []string{"<title>DiscuzX 社区</title>", `<meta name="description" content="`, "<h1>正文</h1>", `<html lang="zh-CN">`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("回退页面缺少 %q", want)
+		}
+	}
+}
+
+func TestSpiderNotFoundWithSite(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/spider/thread/999999", nil)
+	c.Request.Host = "stboy.tuuz.fun"
+	spiderNotFoundWithSite(c, spiderSiteInfo{name: "搜同社区", description: "搜同社区站点描述"})
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status=%d, want 404", w.Code)
+	}
+	if got := w.Header().Get("X-Robots-Tag"); got != "noindex, follow" {
+		t.Errorf("404 X-Robots-Tag=%q, want noindex, follow", got)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"<title>页面未找到 - 搜同社区</title>", `<meta name="description" content="搜同社区站点描述">`, "<h1>页面未找到</h1>", `<meta name="language" content="zh-CN">`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("404 页面缺少 %q", want)
 		}
 	}
 }
@@ -51,19 +97,74 @@ func TestSpiderHTMLPage(t *testing.T) {
 func TestSpiderGuard(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tc := range []struct {
-		ua     string
-		status int
+		ua   string
+		want bool
 	}{
-		{"Mozilla/5.0 (compatible; Googlebot/2.1;)", http.StatusOK},
-		{"Mozilla/5.0 Chrome/120.0", http.StatusNotFound},
+		{"Mozilla/5.0 (compatible; Googlebot/2.1;)", true},
+		{"Mozilla/5.0 Chrome/120.0", false},
 	} {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
 		c.Request = httptest.NewRequest(http.MethodGet, "/thread/1", nil)
 		c.Request.Header.Set("User-Agent", tc.ua)
-		spiderGuard(c)
-		if w.Code != tc.status {
-			t.Errorf("UA=%q 状态码=%d, want %d", tc.ua, w.Code, tc.status)
+		if got := spiderGuard(c); got != tc.want {
+			t.Errorf("UA=%q spiderGuard=%v, want %v", tc.ua, got, tc.want)
+		}
+		if !tc.want {
+			spiderNotFoundWithSite(c, defaultSpiderSiteInfo())
+			if w.Code != http.StatusNotFound {
+				t.Errorf("非 Spider UA 状态码=%d, want 404", w.Code)
+			}
+			if !strings.Contains(w.Body.String(), "<h1>页面未找到</h1>") {
+				t.Errorf("非 Spider UA 应返回完整 SEO 404 HTML")
+			}
+		}
+	}
+}
+
+func TestSpiderRoutesRegister(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	SpiderController(r.Group("/v1"))
+	routes := r.Routes()
+	if len(routes) < 5 {
+		t.Fatalf("Spider 路由注册不完整: %+v", routes)
+	}
+}
+
+func TestParseLegacyTarget(t *testing.T) {
+	cases := []struct {
+		mod, tid, fid string
+		kind          string
+		id            int64
+	}{
+		{"viewthread", "21", "", "thread", 21},
+		{"forumdisplay", "", "3", "forum", 3},
+		{"viewthread", "abc", "", "", 0},
+		{"space", "1", "", "", 0},
+	}
+	for _, tc := range cases {
+		kind, id := parseLegacyTarget(tc.mod, tc.tid, tc.fid)
+		if kind != tc.kind || id != tc.id {
+			t.Errorf("parseLegacyTarget(%q,%q,%q) = (%q,%d), want (%q,%d)", tc.mod, tc.tid, tc.fid, kind, id, tc.kind, tc.id)
+		}
+	}
+}
+
+func TestSpiderNoRoute(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/v1/spider", true},
+		{"/v1/spider/", true},
+		{"/v1/spider/unknown", true},
+		{"/v1/spider/thread/abc", true},
+		{"/v1/forum/list", false},
+	} {
+		if got := isSpiderPath(tc.path); got != tc.want {
+			t.Errorf("isSpiderPath(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}
 }
