@@ -5,7 +5,8 @@
 # 原理：
 #   - 普通用户：原有 SPA 规则 → Vue 静态站 → /v1/* JSON 接口；
 #   - 搜索引擎 Spider：下方规则把 /thread/:tid、/forum/:fid、/ 重写到
-#     /spider/* 后反代到 Go 后端 127.0.0.1:18003，返回 simple HTML。
+#     /v1/spider/*（与 V1 业务路由共用前缀）后反代到 Go 后端 127.0.0.1:18003，
+#     返回 simple HTML。
 #   - 搜索引擎收录的 URL 仍是原样地址（canonical 指向 /thread/:tid）。
 #
 # 注意：以下为 server {} 上下文（宝塔伪静态 include 进 server），
@@ -13,14 +14,14 @@
 # ============================================================================
 
 # ---------- SEO Spider 分流（追加，不改动以上规则） ----------
-# 搜索引擎抓取页面时，重写到后端 /spider path；普通用户仍走上方 Vue SPA 规则。
+# 搜索引擎抓取页面时，重写到后端 /v1/spider path（与 V1 路由共用）；普通用户仍走上方 Vue SPA 规则。
 if ($http_user_agent ~* "(Googlebot|Google-InspectionTool|bingbot|BingPreview|msnbot|Baiduspider|YandexBot|DuckDuckBot|Sogou|360Spider|Bytespider|Applebot|Slurp|Exabot|Facebot|IA_Archiver|SemrushBot|AhrefsBot|MJ12bot|DotBot|PetalBot)") {
-    rewrite ^/thread/([0-9]+)/?$ /spider/thread/$1 last;
-    rewrite ^/forum/([0-9]+)/?$ /spider/forum/$1 last;
-    rewrite ^/$ /spider/ last;
+    rewrite ^/thread/([0-9]+)/?$ /v1/spider/thread/$1 last;
+    rewrite ^/forum/([0-9]+)/?$ /v1/spider/forum/$1 last;
+    rewrite ^/$ /v1/spider/ last;
 }
 
-location ^~ /spider/ {
+location ^~ /v1/spider/ {
     proxy_pass http://127.0.0.1:18003;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -30,8 +31,8 @@ location ^~ /spider/ {
 
 # ============================================================================
 # 风险与加固建议
-# 1. UA 可伪造：内容均为公开帖，不涉及权限绕过；后端 /spider/* 只返回公开内容，
-#    且 /spider/* 自身也校验 Spider UA。正式环境可加 Google/Bing 反向 DNS 校验。
+# 1. UA 可伪造：内容均为公开帖，不涉及权限绕过；后端 /v1/spider/* 只返回公开内容，
+#    且 /v1/spider/* 自身也校验 Spider UA。正式环境可加 Google/Bing 反向 DNS 校验。
 # 2. 后端 Spider HTML 响应 Cache-Control 300 秒，短于 AOSS 临时签名有效期；
 #    Redis 只存数据库原始内容（aoss://bucket/md5），输出时再按 md5 批量签发。
 # 3. 改写前先备份原 rewrite 文件，改动后执行 nginx -t 并 reload。

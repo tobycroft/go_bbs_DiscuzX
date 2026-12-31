@@ -19,6 +19,8 @@ func V1Router(route *gin.RouterGroup) {
 	forumcontroller.ForumController(route.Group("forum"))
 	forumcontroller.ForumReadController(route.Group("forum"))
 	forumcontroller.SearchController(route.Group("search"))
+	// 搜索引擎 Spider 专用 HTML 路由：/v1/spider/*，由 Nginx 按 UA 重写页面路径到此。
+	forumcontroller.SpiderController(route.Group("spider"))
 
 	// 采集器批量写入（共享令牌鉴权）
 	collectorcontroller.CollectorController(route.Group("collector"))

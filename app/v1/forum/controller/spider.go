@@ -16,9 +16,9 @@ import (
 /**
  * 搜索引擎 Spider 专用 HTML 接口（Nginx 按 UA 分流后反代到本路由）。
  *
- * 独立 /spider path（/spider/、/spider/forum/:fid、/spider/thread/:tid）：
+ * 挂在 /v1 路由组下共用 /v1 前缀（/v1/spider/、/v1/spider/forum/:fid、/v1/spider/thread/:tid）：
  *  - 普通用户走 Nginx → Vue 静态站 → /v1/* JSON 接口；
- *  - Google / Bing 等 Spider 走 Nginx Rewrite：/thread/:tid → /spider/thread/:tid
+ *  - Google / Bing 等 Spider 走 Nginx Rewrite：/thread/:tid → /v1/spider/thread/:tid
  *    等，再反代到本接口 → 从 Redis 读原始帖子数据（aoss://bucket/md5 引用）
  *    → 按 md5 批量签发图片地址 → simple HTML 拼接返回。
  *  - 页面 canonical 仍指向原样 URL（/thread/:tid），保证搜索引擎收录地址不变。
@@ -50,14 +50,14 @@ var (
 	spiderJSStringRe = regexp.MustCompile(`(?i)(href|src)\s*=\s*["']\s*javascript:[^"'>]*["']`)
 )
 
-// SpiderController 注册 /spider path 下的 Spider HTML 路由。
-// 必须挂在根路由（不经过 /v1 前缀），由 Nginx 按 UA 重写到此路径后反代。
-func SpiderController(router *gin.Engine) {
-	spider := router.Group("/spider")
+// SpiderController 注册 /v1/spider 下的 Spider HTML 路由。
+// 与其余 /v1 业务路由共用同一路由组，由 Nginx 按 UA 重写页面路径到此反代。
+func SpiderController(router *gin.RouterGroup) {
+	spider := router.Group("spider")
+	spider.GET("", spiderHome)
 	spider.GET("/", spiderHome)
 	spider.GET("/forum/:fid", spiderForum)
 	spider.GET("/thread/:tid", spiderThread)
-	router.GET("/spider", spiderHome)
 }
 
 // IsSpiderUA 判断 User-Agent 是否属于已知搜索引擎爬虫。
