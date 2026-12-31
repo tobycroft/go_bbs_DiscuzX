@@ -67,3 +67,16 @@ func TestSpiderGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestSpiderRespondUncacheableByCDN(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	spiderRespond(c, http.StatusOK, "<p>hi</p>")
+	if got := w.Header().Get("Cache-Control"); !strings.Contains(got, "no-store") {
+		t.Errorf("Cache-Control=%q, 应禁止 CDN 缓存以避免污染普通用户 SPA", got)
+	}
+	if got := w.Header().Get("Vary"); got != "User-Agent" {
+		t.Errorf("Vary=%q, want User-Agent", got)
+	}
+}

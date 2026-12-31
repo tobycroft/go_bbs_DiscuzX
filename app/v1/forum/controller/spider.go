@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"html"
 	"net/http"
 	"regexp"
@@ -33,8 +32,6 @@ var spiderUAKeywords = []string{
 	"bytespider", "applebot", "slurp", "exabot", "facebot", "ia_archiver",
 	"semrushbot", "ahrefsbot", "mj12bot", "dotbot", "petalbot",
 }
-
-const spiderHTMLCacheSeconds = 300
 
 var (
 	// Go regexp 不支持反向引用，按标签名逐个编译成对移除。
@@ -101,7 +98,11 @@ func spiderOrigin(c *gin.Context) string {
 
 func spiderRespond(c *gin.Context, status int, body string) {
 	c.Header("Content-Type", "text/html; charset=utf-8")
-	c.Header("Cache-Control", fmt.Sprintf("public, max-age=%d", spiderHTMLCacheSeconds))
+	// CDN 缓存键通常不含 User-Agent：若 Spider HTML 允许公共缓存，普通用户会命中同一份
+	// 缓存而看到后端拼接页而非 Vue SPA。因此禁止 CDN/浏览器缓存 Spider 响应；
+	// 原始数据仍在 Redis 缓存中，回源成本很低（~30ms）。
+	c.Header("Cache-Control", "private, no-store, must-revalidate")
+	c.Header("Vary", "User-Agent")
 	c.Header("X-Robots-Tag", "index, follow")
 	c.String(status, body)
 }

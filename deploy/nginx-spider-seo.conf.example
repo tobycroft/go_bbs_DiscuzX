@@ -33,7 +33,9 @@ location ^~ /v1/spider/ {
 # 风险与加固建议
 # 1. UA 可伪造：内容均为公开帖，不涉及权限绕过；后端 /v1/spider/* 只返回公开内容，
 #    且 /v1/spider/* 自身也校验 Spider UA。正式环境可加 Google/Bing 反向 DNS 校验。
-# 2. 后端 Spider HTML 响应 Cache-Control 300 秒，短于 AOSS 临时签名有效期；
+# 2. 后端 Spider HTML 响应为 Cache-Control: private, no-store + Vary: User-Agent，
+#    防止 CDN（如 Gcore，缓存键默认不含 UA）把 Spider 页面缓存后返回给普通用户；
 #    Redis 只存数据库原始内容（aoss://bucket/md5），输出时再按 md5 批量签发。
+#    若 CDN 支持把 User-Agent 加入缓存键，也可改为按 UA 分别缓存以提升 Spider 性能。
 # 3. 改写前先备份原 rewrite 文件，改动后执行 nginx -t 并 reload。
 # ============================================================================
