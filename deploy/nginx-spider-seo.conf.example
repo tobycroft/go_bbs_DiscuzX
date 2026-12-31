@@ -50,5 +50,9 @@ location = /index.html {
 #    防止 CDN（如 Gcore，缓存键默认不含 UA）与 Nginx 自身缓存把 Spider 页返回给普通用户，
 #    或把 SPA 返回给 Spider。Redis 仍缓存数据库原始内容（aoss://bucket/md5），回源成本低。
 #    若 CDN 支持把 User-Agent 加入缓存键，也可改为按 UA 分别缓存以提升 Spider 性能。
-# 3. 改写前先备份原 rewrite 文件，改动后执行 nginx -t 并 reload。
+# 3. sitemap 与 UA 无关，后端发 Cache-Control: public, max-age=600, must-revalidate
+#    让 Gcore 缓存 10 分钟，并在 /sitemap location 中开启 gzip（2MB → ~150KB）。
+#    否则 Google 并发拉取 67 个子 sitemap 时全部回源，易超时被判「无法抓取」。
+#    注意：robots.txt 仍保持 no-cache，确保规则改动立即生效。
+# 4. 改写前先备份原 rewrite 文件，改动后执行 nginx -t 并 reload。
 # ============================================================================
