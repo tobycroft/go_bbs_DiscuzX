@@ -35,9 +35,17 @@ func sitemapBaseURL(c *gin.Context) string {
 	return scheme + "://" + host
 }
 
-// 禁止浏览器/CDN 长期缓存 robots.txt 与 sitemap，每次回源读取后端 Redis 缓存。
+// robots.txt 保持每次回源，确保规则修改后立即生效。
 func setSitemapNoCache(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache, max-age=0, must-revalidate")
+}
+
+// sitemap 允许 CDN 短暂缓存：后端 Redis 已缓存 1 小时，边缘缓存 10 分钟不会造成数据陈旧。
+// 之前使用 no-cache 导致 Gcore 每次抓取都回源，Google 并发拉取 67 个约 2MB 的
+// 子 sitemap 时链路拥塞、出现近 19 秒慢请求，从而被 Search Console 判为「无法抓取」。
+// sitemap 路径与 User-Agent 无关，缓存不会污染 Spider / SPA 分流。
+func setSitemapCache(c *gin.Context) {
+	c.Header("Cache-Control", "public, max-age=600, must-revalidate")
 }
 
 func robotsTxt(c *gin.Context) {
@@ -46,7 +54,7 @@ func robotsTxt(c *gin.Context) {
 }
 
 func sitemapIndex(c *gin.Context) {
-	setSitemapNoCache(c)
+	setSitemapCache(c)
 	body, ok := forummodel.SitemapIndexXML(sitemapBaseURL(c))
 	if !ok {
 		c.String(503, "sitemap temporarily unavailable")
@@ -56,7 +64,7 @@ func sitemapIndex(c *gin.Context) {
 }
 
 func sitemapForums(c *gin.Context) {
-	setSitemapNoCache(c)
+	setSitemapCache(c)
 	body, ok := forummodel.SitemapForumsXML(sitemapBaseURL(c))
 	if !ok {
 		c.String(503, "sitemap temporarily unavailable")
@@ -66,7 +74,7 @@ func sitemapForums(c *gin.Context) {
 }
 
 func sitemapThreads(c *gin.Context) {
-	setSitemapNoCache(c)
+	setSitemapCache(c)
 	raw := strings.TrimSuffix(strings.TrimSpace(c.Param("page")), ".xml")
 	page, err := strconv.Atoi(raw)
 	if err != nil || page <= 0 {
