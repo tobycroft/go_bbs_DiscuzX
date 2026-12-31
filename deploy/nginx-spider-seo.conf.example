@@ -1,0 +1,123 @@
+# ============================================================================
+# Nginx SEO Spider 分流配置模板（前端 Vue SPA + 后端 Go 论坛）
+#
+# 原理：
+#   - 普通用户：Nginx → Vue 静态站 → /v1/* JSON 接口（前后端分离，高性能）
+#   - 搜索引擎 Spider：Nginx 按 User-Agent 识别 → 反代到 Go 后端根路径
+#     （/、/forum/:fid、/thread/:tid），后端从 Redis 读原始帖子数据并
+#     用 simple HTML 拼接返回，解决 SPA 首屏无数据、抓取为空的问题。
+#
+# 部署步骤（宝塔面板环境）：
+#   1. 将第一部分（http 上下文）加入 /www/server/nginx/conf/nginx.conf 的 http {} 内，
+#      或保存为 /www/server/panel/vhost/nginx/extension/seo_spider.conf 并在 http {} include。
+#   2. 将第二部分（server 上下文）合并进前端站点的 vhost 配置，
+#      例如 /www/server/panel/vhost/nginx/b.tuuz.cc.conf（或 stb.tuuz.cc.conf）。
+#   3. 后端监听地址默认 127.0.0.1:18003（与 .env PORT 一致），按实际修改。
+#   4. nginx -t 通过后 nginx -s reload；先备份原配置文件。
+#
+# 注意：
+#   - server_name 与 root 按实际站点替换；本模板示例域名 b.tuuz.cc / stb.tuuz.cc。
+#   - robots.txt / sitemap*.xml 原本已由后端生成，始终反代，不参与 UA 分流。
+#   - /v1/ 与静态资源始终走原逻辑，避免 Spider 请求 API 时收到 HTML。
+# ============================================================================
+
+# ---------- 第一部分：http {} 上下文 ----------
+
+# 搜索引擎 UA 白名单；与后端 app/v1/forum/controller/spider.go 的 spiderUAKeywords 保持一致。
+map $http_user_agent $is_seo_spider {
+    default                         0;
+    "~*Googlebot"                   1;
+    "~*Google-InspectionTool"       1;
+    "~*bingbot"                     1;
+    "~*BingPreview"                 1;
+    "~*msnbot"                      1;
+    "~*Baiduspider"                 1;
+    "~*YandexBot"                   1;
+    "~*DuckDuckBot"                 1;
+    "~*Sogou"                       1;
+    "~*360Spider"                   1;
+    "~*Bytespider"                  1;
+    "~*Applebot"                    1;
+    "~*Slurp"                       1;
+    "~*Exabot"                      1;
+    "~*Facebot"                     1;
+    "~*IA_Archiver"                 1;
+    "~*SemrushBot"                  1;
+    "~*AhrefsBot"                   1;
+    "~*MJ12bot"                     1;
+    "~*DotBot"                      1;
+    "~*PetalBot"                    1;
+}
+
+# 仅对 Spider 分流请求限速，防止伪造 UA 打爆后端与 AOSS 签名接口。
+limit_req_zone $binary_remote_addr zone=seo_spider_reqs:10m rate=10r/s;
+
+# ---------- 第二部分：server {} 上下文 ----------
+
+server {
+    listen 80;
+    # listen 443 ssl http2;   # 已启用 HTTPS 时按站点实际证书配置补全
+    server_name b.tuuz.cc stb.tuuz.cc;
+    root /www/wwwroot/fe_bbs_DiscuzX;
+    index index.html;
+
+    # 后端 Spider / Sitemap 服务（按 .env PORT 调整）
+    set $bbs_backend http://127.0.0.1:18003;
+
+    # robots.txt 与 sitemap 由后端动态生成，任何 UA 都直接反代。
+    location ~ ^/(robots\.txt|sitemap(?:-forums|-threads/[0-9]+)?\.xml)$ {
+        proxy_pass $bbs_backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 前后端分离 API 始终反代后端 JSON 接口。
+    location /v1/ {
+        proxy_pass $bbs_backend;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 静态资源直出，Spider 也无需反代。
+    location /assets/ {
+        expires 30d;
+        try_files $uri =404;
+    }
+
+    location ~* \.(?:js|css|png|jpg|jpeg|gif|ico|svg|webp|woff2?|ttf)$ {
+        expires 30d;
+        try_files $uri =404;
+    }
+
+    # 页面路径：Spider 走后端拼接 HTML，普通用户走 Vue SPA。
+    location / {
+        if ($is_seo_spider) {
+            limit_req zone=seo_spider_reqs burst=20 nodelay;
+            proxy_pass $bbs_backend;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            break;
+        }
+        try_files $uri $uri/ /index.html;
+    }
+}
+
+# ============================================================================
+# 风险与加固建议
+#
+# 1. UA 可伪造：任何客户端都能伪装 Googlebot 拿到后端 HTML（内容均为公开帖，
+#    不涉及权限绕过），主要风险是被刷流量。已加 limit_req 限速；正式环境可对
+#    Googlebot / Bingbot 做反向 DNS 校验（Google: *.googlebot.com / *.google.com；
+#    Bing: *.search.msn.com），需要 ngx_http_realip 或 Lua 配合。
+# 2. HTTPS 场景：proxy_set_header X-Forwarded-Proto $scheme 会把 https 传给后端，
+#    后端据此生成 canonical 与 sitemap 的 https 地址；如经 CDN，请确认 $scheme。
+# 3. 后端 Spider 接口同时校验 UA，非 Spider UA 直接 404，避免绕过 Nginx 访问。
+# 4. 响应 Cache-Control 为 300 秒，短于 AOSS 临时签名地址有效期，避免图片死链；
+#    正文图片按 Redis 中的 aoss://bucket/md5 引用在输出时批量签发，不缓存签名 HTML。
+# ============================================================================

@@ -37,6 +37,7 @@ const (
 // 版块等级门槛等配置存 system_param，由 SystemParamModel 自己的缓存失效覆盖，不在此处处理。
 func InvalidateForumTree() {
 	Cache.Del(cacheKeyForumTree)
+	InvalidateSpiderLists()
 }
 
 // LoadCachedRows 读取列表型缓存；json 反序列化后数字是 float64，
@@ -65,6 +66,8 @@ func InvalidateThread(tid int64) {
 		return
 	}
 	Cache.Incr(threadVersionKey(tid))
+	InvalidateSpiderThread(tid)
+	InvalidateSpiderLists()
 }
 
 func threadVersionKey(tid int64) string {
