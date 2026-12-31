@@ -8,6 +8,8 @@ import (
 	"github.com/gin-gonic/gin"
 	adminmodel "main.go/app/v1/admin/model"
 	forummodel "main.go/app/v1/forum/model"
+	guestbookcontroller "main.go/app/v1/guestbook/controller"
+	guestbookmodel "main.go/app/v1/guestbook/model"
 	usermodel "main.go/app/v1/user/model"
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/SystemParamModel"
@@ -17,6 +19,7 @@ import (
 func AdminController(route *gin.RouterGroup) {
 	adminmodel.EnsureTables()
 	forummodel.EnsureForumSchema()
+	guestbookmodel.EnsureGuestbookTable()
 	authed := route.Group("", BaseController.LoginedController(), adminOnly)
 	{
 		authed.GET("/users", users)
@@ -55,6 +58,10 @@ func AdminController(route *gin.RouterGroup) {
 		authed.PUT("/forum-tree", updateForumTree)
 		authed.POST("/forums", createForum)
 		authed.DELETE("/forums/:fid", deleteForum)
+		// 站长反馈列表：仅超级管理员可查看、标记已读与批量删除
+		authed.GET("/guestbook/messages", superAdminOnly, guestbookcontroller.AdminGuestbookMessages)
+		authed.PUT("/guestbook/read", superAdminOnly, guestbookcontroller.AdminGuestbookMarkRead)
+		authed.DELETE("/guestbook/messages", superAdminOnly, guestbookcontroller.AdminGuestbookDelete)
 	}
 }
 

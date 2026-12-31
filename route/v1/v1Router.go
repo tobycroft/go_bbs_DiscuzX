@@ -7,6 +7,7 @@ import (
 	chatcontroller "main.go/app/v1/chat/controller"
 	collectorcontroller "main.go/app/v1/collector/controller"
 	forumcontroller "main.go/app/v1/forum/controller"
+	guestbookcontroller "main.go/app/v1/guestbook/controller"
 	usercontroller "main.go/app/v1/user/controller"
 )
 
@@ -19,6 +20,8 @@ func V1Router(route *gin.RouterGroup) {
 	forumcontroller.ForumController(route.Group("forum"))
 	forumcontroller.ForumReadController(route.Group("forum"))
 	forumcontroller.SearchController(route.Group("search"))
+	// 站长留言板（公开提交，GIF 验证码防刷）
+	guestbookcontroller.GuestbookController(route.Group("guestbook"))
 	// 搜索引擎 Spider 专用 HTML 路由：/v1/spider/*，由 Nginx 按 UA 重写页面路径到此。
 	forumcontroller.SpiderController(route)
 
