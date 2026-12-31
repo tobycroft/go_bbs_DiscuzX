@@ -192,6 +192,68 @@ func spiderHTMLPage(origin, title, description, canonical, body string) string {
 	return spiderHTMLPageWithSite(loadSpiderSiteInfo(), origin, title, description, canonical, body)
 }
 
+const (
+	// Bing 的 Meta Description 舒适区约为 50-160 字符；中文按字符计留出安全余量，统一归一到 70-120 字符。
+	seoDescriptionMin        = 70
+	seoDescriptionMax        = 120
+	seoDescriptionSupplement = "提供版块讨论、主题发帖、经验分享与问答互动，欢迎浏览热门内容并参与交流，一起发现有价值的信息与观点，共建活跃友好的讨论氛围，欢迎分享你的见解与实践经验。"
+)
+
+// spiderMetaDescription 组合站点描述、站点名称与页面摘要，归一到 Bing 推荐长度区间。
+// 站点信息在前保证所有页面都带站点名称与 description，页面摘要在后保证各页面描述有区分度；
+// 过短时补站点通用介绍，过长时按字符截断（并为站点名称预留空间），
+// 避免触发「Meta Description too long or too short」。
+func spiderMetaDescription(site spiderSiteInfo, pageSummary string) string {
+	clean := func(s string) string {
+		return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+	}
+	name := clean(site.name)
+	descSite := clean(site.description)
+	summary := clean(pageSummary)
+	if summary == name || summary == descSite {
+		summary = ""
+	}
+	lead := make([]string, 0, 2)
+	if descSite != "" {
+		maxDesc := seoDescriptionMax
+		if name != "" {
+			maxDesc = seoDescriptionMax - len([]rune(name)) - 3
+		}
+		if runes := []rune(descSite); len(runes) > maxDesc {
+			descSite = string(runes[:maxDesc])
+		}
+		lead = append(lead, descSite)
+	}
+	if name != "" {
+		lead = append(lead, name)
+	}
+	desc := strings.Join(lead, " - ")
+	if summary != "" {
+		if desc != "" {
+			desc += " - " + summary
+		} else {
+			desc = summary
+		}
+	}
+	if runes := []rune(desc); len(runes) > seoDescriptionMax {
+		desc = strings.TrimRight(string(runes[:seoDescriptionMax]), " -，,、。;；：:")
+	}
+	for n := len([]rune(desc)); n < seoDescriptionMin; {
+		remain := seoDescriptionMin - n
+		sup := []rune(seoDescriptionSupplement)
+		if remain > len(sup) {
+			remain = len(sup)
+		}
+		if desc != "" {
+			desc += " " + string(sup[:remain])
+		} else {
+			desc = string(sup[:remain])
+		}
+		n = len([]rune(desc))
+	}
+	return strings.TrimSpace(desc)
+}
+
 func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, canonical, body string) string {
 	if site.name == "" {
 		site.name = systemparam.DefaultSiteName
@@ -202,9 +264,7 @@ func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, can
 	if title == "" {
 		title = site.name
 	}
-	if description == "" {
-		description = site.description
-	}
+	description = spiderMetaDescription(site, description)
 	var b strings.Builder
 	b.WriteString("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
@@ -236,7 +296,7 @@ func spiderNotFound(c *gin.Context) {
 
 func spiderNotFoundWithSite(c *gin.Context, site spiderSiteInfo) {
 	body := "<h1>页面未找到</h1>\n<p>该页面不存在或已被删除。</p>\n"
-	page := spiderHTMLPageWithSite(site, spiderOrigin(c), "页面未找到 - "+site.name, site.description, "", body)
+	page := spiderHTMLPageWithSite(site, spiderOrigin(c), "页面未找到 - "+site.name, "", "", body)
 	spiderRespond(c, http.StatusNotFound, page)
 }
 
@@ -280,7 +340,7 @@ func spiderHome(c *gin.Context) {
 		b.WriteString("</li>\n")
 	}
 	b.WriteString("</ul>\n")
-	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, site.name, site.description, origin+"/", b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, site.name, "", origin+"/", b.String()))
 }
 
 func spiderForum(c *gin.Context) {
@@ -309,7 +369,7 @@ func spiderForum(c *gin.Context) {
 			" · 回复 " + strconv.FormatInt(item.Replies, 10) + "</span></li>\n")
 	}
 	b.WriteString("</ul>\n")
-	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, name+" - "+site.name, site.description, origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, name+" - "+site.name, name+" 主题列表", origin+"/forum/"+strconv.FormatInt(fid, 10), b.String()))
 }
 
 func spiderThread(c *gin.Context) {
@@ -384,7 +444,15 @@ func spiderThread(c *gin.Context) {
 		b.WriteString("</ul>\n")
 	}
 
-	// 帖子页同时带 thread title（title + h1）与后台配置的站点名称和 description
-	// （title 后缀、meta description、footer），保证 Bing 诊断四项标签齐全。
-	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, data.Title+" - "+site.name, site.description, canonical, b.String()))
+	// 帖子页同时带 thread title（title + h1）、正文摘要与后台配置的站点名称和 description
+	// （title 后缀、meta description、footer），并归一 description 长度避免 Bing 报过长/过短。
+	summary := data.Title
+	if text := strings.TrimSpace(html.UnescapeString(stripTags(data.ContentHTML))); text != "" {
+		runes := []rune(text)
+		if len(runes) > 60 {
+			runes = runes[:60]
+		}
+		summary = data.Title + "：" + string(runes)
+	}
+	spiderRespond(c, http.StatusOK, spiderHTMLPageWithSite(site, origin, data.Title+" - "+site.name, summary, canonical, b.String()))
 }

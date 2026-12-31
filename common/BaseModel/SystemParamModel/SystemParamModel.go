@@ -102,7 +102,7 @@ const (
 
 const (
 	DefaultSiteName        = "DiscuzX 社区"
-	DefaultSiteDescription = "一个专注于分享与交流的论坛社区"
+	DefaultSiteDescription = "一个专注于分享与交流的论坛社区，汇集版块讨论、主题发帖、经验分享与问答互动，欢迎浏览热门内容并参与交流，一起发现有价值的信息与观点，共建活跃友好的讨论氛围。"
 	DefaultSiteLogo        = ""
 	DefaultSiteFooter      = ""
 

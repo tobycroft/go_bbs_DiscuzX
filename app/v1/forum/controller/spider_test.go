@@ -3,11 +3,31 @@ package controller
 import (
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
 )
+
+var metaDescriptionRe = regexp.MustCompile(`<meta name="description" content="([^"]*)">`)
+
+func assertMetaDescriptionRange(t *testing.T, page string, contains ...string) {
+	t.Helper()
+	m := metaDescriptionRe.FindStringSubmatch(page)
+	if len(m) < 2 {
+		t.Fatalf("页面缺少 meta description: %s", page[:min(len(page), 400)])
+	}
+	desc := m[1]
+	if n := len([]rune(desc)); n < seoDescriptionMin || n > seoDescriptionMax {
+		t.Errorf("meta description 长度=%d，应在 [%d,%d]: %q", n, seoDescriptionMin, seoDescriptionMax, desc)
+	}
+	for _, want := range contains {
+		if !strings.Contains(desc, want) {
+			t.Errorf("meta description 缺少 %q: %q", want, desc)
+		}
+	}
+}
 
 func TestIsSpiderUA(t *testing.T) {
 	cases := []struct {
@@ -51,7 +71,6 @@ func TestSpiderHTMLPage(t *testing.T) {
 		`<meta name="language" content="zh-CN">`,
 		`<meta http-equiv="content-language" content="zh-CN">`,
 		"标题 &lt;A&gt; - 搜同社区",
-		`<meta name="description" content="搜同社区站点描述">`,
 		`rel="canonical" href="https://b.tuuz.cc/thread/1"`,
 		`<meta name="google-site-verification" content="abc" />`,
 		"<h1>内容</h1>",
@@ -60,6 +79,28 @@ func TestSpiderHTMLPage(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("页面缺少 %q", want)
 		}
+	}
+	assertMetaDescriptionRange(t, page, "搜同社区站点描述", "搜同社区")
+}
+
+func TestSpiderMetaDescription(t *testing.T) {
+	site := spiderSiteInfo{name: "搜同社区", description: "搜同社区站点描述"}
+	cases := []struct {
+		name    string
+		site    spiderSiteInfo
+		summary string
+		want    []string
+	}{
+		{"短站点描述补足", site, "", []string{"搜同社区站点描述", "搜同社区"}},
+		{"帖子摘要拼接", site, "打篮球的高中生：那时候我十七岁，在读高一", []string{"搜同社区站点描述", "搜同社区", "打篮球的高中生"}},
+		{"空站点信息回退", spiderSiteInfo{}, "标题", []string{"DiscuzX 社区"}},
+		{"超长描述截断", spiderSiteInfo{name: "搜同社区", description: strings.Repeat("论坛描述", 100)}, "标题", []string{"搜同社区"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			page := spiderHTMLPageWithSite(tc.site, "https://b.tuuz.cc", "标题", tc.summary, "", "<h1>正文</h1>")
+			assertMetaDescriptionRange(t, page, tc.want...)
+		})
 	}
 }
 
@@ -87,11 +128,12 @@ func TestSpiderNotFoundWithSite(t *testing.T) {
 		t.Errorf("404 X-Robots-Tag=%q, want noindex, follow", got)
 	}
 	body := w.Body.String()
-	for _, want := range []string{"<title>页面未找到 - 搜同社区</title>", `<meta name="description" content="搜同社区站点描述">`, "<h1>页面未找到</h1>", `<meta name="language" content="zh-CN">`} {
+	for _, want := range []string{"<title>页面未找到 - 搜同社区</title>", "<h1>页面未找到</h1>", `<meta name="language" content="zh-CN">`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("404 页面缺少 %q", want)
 		}
 	}
+	assertMetaDescriptionRange(t, body, "搜同社区站点描述", "搜同社区")
 }
 
 func TestSpiderGuard(t *testing.T) {
