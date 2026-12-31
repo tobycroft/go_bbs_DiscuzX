@@ -63,6 +63,43 @@ func Api_list_by_forum(fids []interface{}, cursorField string, cursorValue inter
 	return rows
 }
 
+// Api_latest_threads 全站新贴游标分页：按 dateline DESC, tid DESC 倒序，
+// 仅返回访问等级、审核状态与阅读等级均允许的主题。
+func Api_latest_threads(viewer *Viewer, cursorDateline string, cursorTid int64, limit int) ([]map[string]interface{}, bool) {
+	if limit <= 0 {
+		limit = 20
+	}
+	sql := "SELECT tid, fid, typeid, type_name, title, author_uid, author_name, dateline, lastpost, lastposter, replies, views, likes, digest, read_level, audit_status, displayorder FROM " + threadTable + " WHERE displayorder >= 0"
+	args := make([]interface{}, 0, 3)
+	if cursorDateline != "" && cursorTid > 0 {
+		sql += " AND (dateline < ? OR (dateline = ? AND tid < ?))"
+		args = append(args, cursorDateline, cursorDateline, cursorTid)
+	}
+	sql += " ORDER BY dateline DESC, tid DESC LIMIT ?"
+	args = append(args, limit+1)
+	rows, err := CommonModel.RawQuery(sql, args...)
+	if err != nil {
+		Log.Dbrr(err, sql)
+		return []map[string]interface{}{}, false
+	}
+	list := make([]map[string]interface{}, 0, len(rows))
+	for _, row := range rows {
+		fid, _ := ToInt64Export(row["fid"])
+		if _, allowed := viewer.CanAccess(fid); !allowed {
+			continue
+		}
+		if !viewer.CanViewThread(row) || !viewer.CanReadThread(row) {
+			continue
+		}
+		list = append(list, row)
+	}
+	hasMore := len(list) > limit
+	if hasMore {
+		list = list[:limit]
+	}
+	return list, hasMore
+}
+
 // Api_list_by_author 用户主题列表（空间页）
 func Api_list_by_author(uid interface{}, beforeTid int64, limit int) []map[string]interface{} {
 	db := tuuz.Db().Table(threadTable)

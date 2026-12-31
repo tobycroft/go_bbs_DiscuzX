@@ -25,6 +25,8 @@ func ForumController(route *gin.RouterGroup) {
 	route.GET("/dashboard/images", dashboardImages)
 	// 板块右侧最新帖：独立接口，前端预留位置异步填充，异常不影响版块树。
 	route.GET("/latest-posts", latestPosts)
+	// 全站新贴游标分页：移动端首页无限加载。
+	route.GET("/latest-threads", latestThreads)
 	route.GET("/:fid", detail)
 	route.GET("/:fid/threads", threads)
 }
@@ -322,4 +324,20 @@ func searchForum(c *gin.Context) {
 // 数据来自 Redis 缓存，异常时返回空对象，不影响版块树主流程。
 func latestPosts(c *gin.Context) {
 	RET.Success(c, 0, model.Api_forum_latest_posts(), nil)
+}
+
+// latestThreads 全站新贴游标分页，供首页无限滚动加载。
+func latestThreads(c *gin.Context) {
+	limit := 20
+	if n, e := strconv.Atoi(c.Query("limit")); e == nil && n > 0 && n <= 50 {
+		limit = n
+	}
+	cursorTid, _ := strconv.ParseInt(c.Query("before_tid"), 10, 64)
+	cursorDateline := c.Query("before_dateline")
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	list, hasMore := model.Api_latest_threads(viewer, cursorDateline, cursorTid, limit)
+	RET.Success(c, 0, map[string]interface{}{
+		"list":     list,
+		"has_more": hasMore,
+	}, nil)
 }
