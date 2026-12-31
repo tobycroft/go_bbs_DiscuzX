@@ -18,6 +18,8 @@ func header_handler(c *gin.Context) {
 	c.Header("Access-Control-Allow-Methods:", "GET, POST, PATCH, PUT, DELETE")
 	c.Header("X-XSS-Protection", "1; mode=block")
 	c.Header("S-P-I", c.ClientIP())
+	// 标准头便于经 CDN/Nginx 后核验 Gin 识别到的真实客户端 IP（S-P-* 可能被中间层隐藏）。
+	c.Header("X-Client-IP", c.ClientIP())
 	c.Header("S-P-H", c.Request.Host)
 	c.Header("S-P-P", app_conf.Project)
 	c.Header("S-P-M", app_conf.AppMode)
