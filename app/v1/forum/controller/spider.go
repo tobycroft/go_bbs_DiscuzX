@@ -160,11 +160,12 @@ func spiderRespond(c *gin.Context, status int, body string) {
 	c.String(status, body)
 }
 
-// spiderSiteInfo 保存后台配置的站点名称、SEO 描述、搜索引擎验证标签与 SEO 专项设置，
+// spiderSiteInfo 保存后台配置的站点名称、SEO 描述、页脚内容、搜索引擎验证标签与 SEO 专项设置，
 // 所有 simple HTML 页面统一带上，避免首页/帖子页缺少站点标识与 description。
 type spiderSiteInfo struct {
 	name        string
 	description string
+	footer      string
 	verifyMeta  string
 	seo         map[string]string
 }
@@ -182,6 +183,7 @@ func loadSpiderSiteInfo() spiderSiteInfo {
 	return spiderSiteInfo{
 		name:        settings["site_name"],
 		description: settings["site_description"],
+		footer:      settings["site_footer"],
 		verifyMeta:  settings["site_verify_meta"],
 		seo:         systemparam.SEOSettings(),
 	}
@@ -236,7 +238,7 @@ func (s spiderSiteInfo) intLimit(key string, min, max, def int) int {
 
 // spiderHTMLPage 输出完整的 SEO simple HTML：
 // html lang + language/content-language meta（覆盖 Bing 的 Meta Language 检查）、
-// title、description、canonical、后台验证标签、正文与带站点名称/描述的 footer。
+// title、description、canonical、后台验证标签、正文与带站点名称/描述/自定义页脚内容的 footer。
 // title/description 为空时回退站点名称/描述，保证四项核心 SEO 标签永不缺失。
 func spiderHTMLPage(origin, title, description, canonical, body string) string {
 	return spiderHTMLPageWithSite(loadSpiderSiteInfo(), origin, title, description, canonical, body)
@@ -335,13 +337,17 @@ func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, can
 	if site.verifyMeta != "" {
 		b.WriteString(site.verifyMeta + "\n")
 	}
-	b.WriteString(`<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.7;max-width:920px;margin:0 auto;padding:24px;color:#222}h1{font-size:24px}a{color:#165dff}img{max-width:100%;height:auto}.meta,.site-desc,.site-footer{color:#666;font-size:13px}.post{border-top:1px solid #e5e7eb;padding:18px 0}.floor{color:#888;font-size:12px;margin-right:8px}.site-desc{margin:4px 0 20px}.site-footer{margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb}</style>`)
+	b.WriteString(`<style>body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.7;max-width:920px;margin:0 auto;padding:24px;color:#222}h1{font-size:24px}a{color:#165dff}img{max-width:100%;height:auto}.meta,.site-desc,.site-footer{color:#666;font-size:13px}.post{border-top:1px solid #e5e7eb;padding:18px 0}.floor{color:#888;font-size:12px;margin-right:8px}.site-desc{margin:4px 0 20px}.site-footer{margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb}.site-footer-custom{white-space:pre-line;margin-top:6px;line-height:1.8}</style>`)
 	b.WriteString("\n</head>\n<body>\n")
 	b.WriteString(body)
 	b.WriteString("\n<footer class=\"site-footer\"><a href=\"" + html.EscapeString(origin+"/") + "\">" +
 		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description))
 	if icp := strings.TrimSpace(site.seo[systemparam.SeoKeyICP]); icp != "" {
 		b.WriteString(" · " + html.EscapeString(icp))
+	}
+	// 后台「Footer 内容」按纯文本转义输出，支持换行；与 SPA 的 {{ siteFooter }} 展示口径一致。
+	if custom := strings.TrimSpace(site.footer); custom != "" {
+		b.WriteString("\n<div class=\"site-footer-custom\">" + html.EscapeString(custom) + "</div>")
 	}
 	b.WriteString("</footer>\n")
 	b.WriteString("</body>\n</html>\n")

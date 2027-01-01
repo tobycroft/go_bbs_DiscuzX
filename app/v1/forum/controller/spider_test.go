@@ -84,6 +84,28 @@ func TestSpiderHTMLPage(t *testing.T) {
 	assertMetaDescriptionRange(t, page, "搜同社区站点描述", "搜同社区")
 }
 
+func TestSpiderHTMLPageFooterAndVerifyMeta(t *testing.T) {
+	site := spiderSiteInfo{
+		name:        "搜同社区",
+		description: "搜同社区站点描述",
+		footer:      "站长留言 <script>alert(1)</script>\n镜像归档 · 仅供浏览",
+		verifyMeta:  `<meta name="google-site-verification" content="abc" />`,
+	}
+	page := spiderHTMLPageWithSite(site, "https://b.tuuz.cc", "标题", "", "", "<h1>内容</h1>")
+	for _, want := range []string{
+		`<meta name="google-site-verification" content="abc" />`,
+		`<div class="site-footer-custom">站长留言 &lt;script&gt;alert(1)&lt;/script&gt;` + "\n" + `镜像归档 · 仅供浏览</div>`,
+		`.site-footer-custom{white-space:pre-line`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("页面缺少 %q", want)
+		}
+	}
+	if strings.Contains(page, "<script>alert(1)</script>") {
+		t.Error("自定义 footer 必须按纯文本转义，不能输出可执行标签")
+	}
+}
+
 func TestSpiderMetaDescription(t *testing.T) {
 	site := spiderSiteInfo{name: "搜同社区", description: "搜同社区站点描述"}
 	cases := []struct {
