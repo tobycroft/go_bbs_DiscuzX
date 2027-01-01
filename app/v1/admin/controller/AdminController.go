@@ -407,45 +407,16 @@ func updateSiteSettings(c *gin.Context) {
 	if err := c.ShouldBindJSON(&body); err != nil {
 		body = map[string]interface{}{}
 	}
-	name := adminParam(c, "site_name")
-	if v, ok := body["site_name"]; ok && v != nil {
-		name = fmt.Sprint(v)
-	}
-	logo := adminParam(c, "site_logo")
-	if v, ok := body["site_logo"]; ok && v != nil {
-		logo = fmt.Sprint(v)
-	}
-	logoHash := adminParam(c, "site_logo_hash")
-	if v, ok := body["site_logo_hash"]; ok && v != nil {
-		logoHash = fmt.Sprint(v)
-	}
-	footer := adminParam(c, "site_footer")
-	if v, ok := body["site_footer"]; ok && v != nil {
-		footer = fmt.Sprint(v)
-	}
-	theme := adminParam(c, "site_theme")
-	if v, ok := body["site_theme"]; ok && v != nil {
-		theme = fmt.Sprint(v)
-	}
-	// 搜索引擎验证标签与站点 SEO 描述：未传该字段时保持原值，兼容旧客户端；
-	// 传空字符串时验证标签清空、描述回退默认值。
-	current := adminmodel.SiteSettings()
-	verifyMeta := current[SystemParamModel.SiteKeyVerifyMeta]
-	if v, ok := body[SystemParamModel.SiteKeyVerifyMeta]; ok && v != nil {
-		verifyMeta = fmt.Sprint(v)
-	} else if v, exists := c.GetPostForm(SystemParamModel.SiteKeyVerifyMeta); exists {
-		verifyMeta = v
-	} else if v, exists := c.GetQuery(SystemParamModel.SiteKeyVerifyMeta); exists {
-		verifyMeta = v
-	}
-	description := current[SystemParamModel.SiteKeyDescription]
-	if v, ok := body[SystemParamModel.SiteKeyDescription]; ok && v != nil {
-		description = fmt.Sprint(v)
-	} else if v, exists := c.GetPostForm(SystemParamModel.SiteKeyDescription); exists {
-		description = v
-	} else if v, exists := c.GetQuery(SystemParamModel.SiteKeyDescription); exists {
-		description = v
-	}
+	// 未提交的字段沿用数据库原始参数值（不是 SiteSettings 现签后的 Logo 临时地址），
+	// 支持只提交需要修改的字段；显式传空字符串仍可清空验证标签、页脚等配置。
+	kv := SystemParamModel.Api_KV()
+	name := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyName)
+	logo := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyLogo)
+	logoHash := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyLogoHash)
+	footer := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyFooter)
+	theme := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyTheme)
+	verifyMeta := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyVerifyMeta)
+	description := siteSettingValue(c, body, kv, SystemParamModel.SiteKeyDescription)
 	if !adminmodel.UpdateSiteSettings(name, logo, logoHash, footer, theme, verifyMeta, description) {
 		RET.Fail(c, 400, nil, "站点名称、SEO 描述、Logo、界面风格或搜索引擎验证标签参数错误")
 		return
@@ -676,6 +647,18 @@ func adminParam(c *gin.Context, key string) string {
 		return v
 	}
 	return c.Query(key)
+}
+
+// siteSettingValue 按 JSON body > 表单/查询参数 > 数据库原始参数值 的优先级读取站点设置字段。
+// 仅提交部分字段时，未提交的字段保持数据库原值；body 中显式传 "" 仍可清空对应配置。
+func siteSettingValue(c *gin.Context, body map[string]interface{}, kv map[string]string, key string) string {
+	if v, ok := body[key]; ok && v != nil {
+		return fmt.Sprint(v)
+	}
+	if v := adminParam(c, key); v != "" {
+		return v
+	}
+	return kv[key]
 }
 
 func adminBodyValue(c *gin.Context, body map[string]interface{}, key string) string {
