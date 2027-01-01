@@ -46,6 +46,7 @@ func UserController(route *gin.RouterGroup) {
 		authed.GET("/threads", myThreads)
 		authed.GET("/replies", myReplies)
 		authed.GET("/favorites", myFavorites)
+		authed.GET("/likes", myLikes)
 		authed.GET("/friends", friends)
 		authed.GET("/friend_applies/sent", sentFriendApplies)
 		authed.GET("/friend_applies", friendApplies)
@@ -290,6 +291,20 @@ func myFavorites(c *gin.Context) {
 		FROM bbs_favorite f LEFT JOIN bbs_thread t ON t.tid = f.item_id
 		WHERE f.uid = ? AND f.fav_type = 1
 		ORDER BY f.id DESC LIMIT 50`, uid)
+	if err != nil {
+		RET.Fail(c, 500, nil, "查询失败")
+		return
+	}
+	RET.Success(c, 0, map[string]interface{}{"list": rows}, nil)
+}
+
+func myLikes(c *gin.Context) {
+	uid := headerUid(c)
+	rows, err := CommonModel.RawQuery(`SELECT l.item_id AS tid, t.title, t.fid, t.author_name,
+		t.replies, t.views, t.likes, l.dateline
+		FROM bbs_like l JOIN bbs_thread t ON t.tid = l.item_id
+		WHERE l.uid = ? AND l.like_type = 1
+		ORDER BY l.id DESC LIMIT 50`, uid)
 	if err != nil {
 		RET.Fail(c, 500, nil, "查询失败")
 		return
