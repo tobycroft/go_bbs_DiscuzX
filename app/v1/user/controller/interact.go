@@ -304,11 +304,15 @@ func friendRemove(c *gin.Context) {
 	RET.Success(c, 0, nil, "已移除好友")
 }
 
-// notify 写通知
+// notify 写通知并通过 SSE 实时推送给接收者
 func notify(toUID, actorUID int64, notifyType string, itemType, itemID int64, content string) {
-	_, _ = CommonModel.RawExec(
+	id, err := CommonModel.RawInsert(
 		"INSERT INTO bbs_notification (uid, type, actor_uid, item_type, item_id, content, is_read, dateline) VALUES (?,?,?,?,?,?,0,NOW())",
 		toUID, notifyType, actorUID, itemType, itemID, content)
+	if err != nil || id <= 0 {
+		return
+	}
+	publishNewNotification(toUID, actorUID, notifyType, itemType, itemID, id, content)
 }
 
 func toInt64E(v interface{}) (int64, bool) {

@@ -1,8 +1,10 @@
 package controller
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
@@ -55,6 +57,7 @@ func UserController(route *gin.RouterGroup) {
 		authed.GET("/credits/summary", creditsSummary)
 		authed.GET("/notifications", notifications)
 		authed.GET("/notifications/unread", unread)
+		authed.GET("/notifications/stream", notificationStream)
 		authed.PUT("/notifications/read_all", readAll)
 		authed.PUT("/notifications/:id/read", readOne)
 	}
@@ -528,10 +531,60 @@ func notifications(c *gin.Context) {
 
 func unread(c *gin.Context) {
 	uid := headerUid(c)
-	var n int64
-	v, _ := CommonModel.RawQueryValue("SELECT COUNT(*) FROM bbs_notification WHERE uid = ? AND is_read = 0", uid)
-	n, _ = toInt64(v)
-	RET.Success(c, 0, map[string]interface{}{"count": n}, nil)
+	RET.Success(c, 0, map[string]interface{}{"count": unreadNotificationCount(uid)}, nil)
+}
+
+// notificationStream 通过 SSE 实时推送通知与未读数。
+// 鉴权沿用 uid/token 请求头（前端 fetch 流式读取，避免 token 出现在 URL 日志中）。
+func notificationStream(c *gin.Context) {
+	uid := headerUid(c)
+	if uid <= 0 {
+		RET.Fail(c, -1, "Auth_fail", "未登录")
+		return
+	}
+	ch, unsubscribe := notificationEvents.subscribe(uid)
+	defer unsubscribe()
+
+	h := c.Writer.Header()
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache, no-transform")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no")
+	c.Writer.WriteHeader(http.StatusOK)
+	// 建连后立即下发当前未读数，客户端无需额外轮询。
+	if !writeSSEFrame(c.Writer, sseFrame("ready", map[string]interface{}{
+		"count": unreadNotificationCount(uid),
+	})) {
+		return
+	}
+
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case frame, ok := <-ch:
+			if !ok || !writeSSEFrame(c.Writer, frame) {
+				return
+			}
+		case <-ticker.C:
+			if !writeSSEFrame(c.Writer, ": ping\n\n") {
+				return
+			}
+		}
+	}
+}
+
+func writeSSEFrame(w gin.ResponseWriter, frame string) bool {
+	if frame == "" {
+		return true
+	}
+	if _, err := w.WriteString(frame); err != nil {
+		return false
+	}
+	w.Flush()
+	return true
 }
 
 func readAll(c *gin.Context) {
@@ -540,6 +593,7 @@ func readAll(c *gin.Context) {
 		RET.Fail(c, 500, nil, "操作失败")
 		return
 	}
+	publishUnread(uid)
 	RET.Success(c, 0, nil, "已全部标记为已读")
 }
 
@@ -554,6 +608,7 @@ func readOne(c *gin.Context) {
 		RET.Fail(c, 500, nil, "操作失败")
 		return
 	}
+	publishUnread(uid)
 	RET.Success(c, 0, nil, "已读")
 }
 

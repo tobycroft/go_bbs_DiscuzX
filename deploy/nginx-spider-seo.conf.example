@@ -32,6 +32,9 @@ if ($http_user_agent ~* "(Googlebot|Google-InspectionTool|bingbot|BingPreview|ms
 # Gcore 侧不要缓存 /api/*，并需透传客户端真实 IP（X-Forwarded-For）。
 location ^~ /api/ {
     proxy_cache off;
+    proxy_http_version 1.1;
+    proxy_buffering off;      # SSE 通知流必须关闭缓冲，否则事件会被攒到连接结束才下发
+    proxy_read_timeout 3600s; # SSE 长连接保活；后端每 20s 发送心跳注释
     proxy_pass http://127.0.0.1:18003/v1/;
     proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $http_x_real_ip;

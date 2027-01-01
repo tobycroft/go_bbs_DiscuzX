@@ -88,6 +88,11 @@ func ready() bool {
 	return goredis != nil
 }
 
+// Available 报告 Redis 客户端是否已初始化，供 Pub/Sub 等可选能力判定。
+func Available() bool {
+	return ready()
+}
+
 // _keepAlive 只探测并记录连接状态。旧实现在探测失败时 panic，
 // 而这个 goroutine 里的 panic 是 gin.Recovery 捕获不到的，一次 Redis 抖动就会让整站 502。
 // go-redis 自己会重连，这里不需要额外干预。

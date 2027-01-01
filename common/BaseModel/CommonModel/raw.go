@@ -83,3 +83,12 @@ func RawExec(sqlStr string, args ...interface{}) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+// RawInsert 写操作，返回自增主键（用于写入后立即广播完整通知）。
+func RawInsert(sqlStr string, args ...interface{}) (int64, error) {
+	res, err := rawExecDB().Exec(sqlStr, args...)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
