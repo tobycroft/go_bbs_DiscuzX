@@ -9,6 +9,7 @@ import (
 	"main.go/common/BaseController"
 	"main.go/common/BaseModel/ForumStatus"
 	"main.go/common/BaseModel/SystemParamModel"
+	"main.go/extend/Turnstile"
 	"main.go/tuuz/RET"
 )
 
@@ -65,6 +66,9 @@ func SearchController(route *gin.RouterGroup) {
 
 // searchAll 全站全文搜索；fid 可选。
 func searchAll(c *gin.Context) {
+	if Turnstile.Reject(c, Turnstile.Verify(c, Turnstile.TokenFromRequest(c))) {
+		return
+	}
 	keyword := c.Query("keyword")
 	if len([]rune(keyword)) < 1 {
 		RET.Fail(c, 400, nil, "关键词不能为空")
@@ -289,6 +293,9 @@ func threads(c *gin.Context) {
 
 // searchForum 版块内标题搜索
 func searchForum(c *gin.Context) {
+	if Turnstile.Reject(c, Turnstile.Verify(c, Turnstile.TokenFromRequest(c))) {
+		return
+	}
 	fid, err := strconv.ParseInt(c.Param("fid"), 10, 64)
 	if err != nil {
 		RET.Fail(c, 400, nil, "fid 参数错误")

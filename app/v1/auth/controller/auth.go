@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"html/template"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ import (
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/config/app_conf"
 	"main.go/extend/AossCaptcha"
+	"main.go/extend/Turnstile"
 	"main.go/tuuz/Input"
 	"main.go/tuuz/RET"
 )
@@ -97,12 +99,71 @@ func revokeChannelAdminSessions(store loginSessionStore, channel string, isAdmin
 
 func AuthController(route *gin.RouterGroup) {
 	route.Any("/captcha", captcha)
+	route.GET("/turnstile/sitekey", turnstileSiteKey)
+	route.GET("/turnstile/challenge", turnstileChallenge)
 	route.POST("/register", register)
 	route.POST("/login", login)
 	route.POST("/logout", logout)
 }
 
-// captcha AOSS V3 逐帧单字符 GIF 验证码：{captcha_id, image(data URI)}
+// turnstileSiteKey 返回公开的 Turnstile 站点密钥，供 Web/APP 动态渲染控件。
+func turnstileSiteKey(c *gin.Context) {
+	RET.Success(c, 0, map[string]interface{}{
+		"sitekey": app_conf.TurnstileSiteKey,
+	}, nil)
+}
+
+var turnstileChallengeTmpl = template.Must(template.New("turnstile_challenge").Parse(`<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>人机验证</title>
+<style>
+html,body{margin:0;height:100%;background:transparent;color:#888;font:13px system-ui;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#widget{transform:scale(.92);transform-origin:center}
+</style>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head>
+<body>
+<div id="widget"></div>
+<script>
+(function(){
+  var sitekey = {{.SiteKey}};
+  var theme = {{.Theme}};
+  function emit(token){ try{ if(window.TurnstileBridge){window.TurnstileBridge.postMessage(token||'');} }catch(e){} }
+  function mount(){
+    if(!window.turnstile || !window.turnstile.render){ setTimeout(mount,120); return; }
+    window.turnstile.render('#widget', {
+      sitekey: sitekey,
+      theme: theme,
+      callback: emit,
+      'expired-callback': function(){ emit(''); },
+      'error-callback': function(){ emit(''); }
+    });
+  }
+  mount();
+})();
+</script>
+</body>
+</html>`))
+
+// turnstileChallenge 供手机端 WebView 加载的可嵌入 Turnstile 挑战页。
+// 由本站域名托管，避免 WebView 用 about:blank / data URI 时被 Cloudflare 判为第三方上下文。
+func turnstileChallenge(c *gin.Context) {
+	theme := c.Query("theme")
+	if theme != "light" && theme != "dark" {
+		theme = "auto"
+	}
+	c.Header("Content-Type", "text/html; charset=utf-8")
+	c.Header("Cache-Control", "no-store")
+	_ = turnstileChallengeTmpl.Execute(c.Writer, map[string]interface{}{
+		"SiteKey": app_conf.TurnstileSiteKey,
+		"Theme":   theme,
+	})
+}
+
+// captcha AOSS V3 逐帧单字符 GIF 验证码（仅站长留言板继续使用）：{captcha_id, image(data URI)}
 func captcha(c *gin.Context) {
 	ident, image, err := AossCaptcha.Create()
 	if err != nil {
@@ -129,10 +190,7 @@ func register(c *gin.Context) {
 	if !ok {
 		return
 	}
-	ident := c.PostForm("captcha_id")
-	code := c.PostForm("captcha_code")
-	if err := AossCaptcha.Check(ident, code); err != nil {
-		RET.Fail(c, 400, nil, "验证码错误")
+	if Turnstile.Reject(c, Turnstile.VerifyFresh(c, Turnstile.TokenFromRequest(c))) {
 		return
 	}
 
@@ -180,11 +238,8 @@ func login(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !app_conf.TestMode {
-		if err := AossCaptcha.Check(c.PostForm("captcha_id"), c.PostForm("captcha_code")); err != nil {
-			RET.Fail(c, 400, nil, "验证码错误")
-			return
-		}
+	if Turnstile.Reject(c, Turnstile.VerifyFresh(c, Turnstile.TokenFromRequest(c))) {
+		return
 	}
 	user := model.Api_find_by_username(strings.TrimSpace(username))
 	if user == nil {
