@@ -90,13 +90,14 @@ func threadDetail(c *gin.Context) {
 		return
 	}
 	view, post, reply := forummodel.ForumLevels(fid)
-	required, allowed := forummodel.ForumAccessLevel(uid, fid)
+	_, allowed := forummodel.ForumAccessLevel(uid, fid)
 	_, canPost := forummodel.ForumReplyLevel(uid, fid)
 	if !allowed {
-		RET.Fail(c, 403, map[string]interface{}{
-			"tid": tid, "fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
-			"user_level": forummodel.UserLevel(uid), "can_access": false,
-		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		message, data := forummodel.ForumAccessDeniedReason(uid, fid)
+		data["tid"] = tid
+		data["post_level"] = post
+		data["reply_level"] = reply
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	if !forummodel.CanViewThread(uid, thread) {
@@ -203,13 +204,14 @@ func threadAuthorPosts(c *gin.Context) {
 		return
 	}
 	view, post, reply := forummodel.ForumLevels(fid)
-	required, allowed := forummodel.ForumAccessLevel(uid, fid)
+	_, allowed := forummodel.ForumAccessLevel(uid, fid)
 	_, canPost := forummodel.ForumReplyLevel(uid, fid)
 	if !allowed {
-		RET.Fail(c, 403, map[string]interface{}{
-			"tid": tid, "fid": fid, "view_level": view, "post_level": post, "reply_level": reply,
-			"user_level": forummodel.UserLevel(uid), "can_access": false,
-		}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		message, data := forummodel.ForumAccessDeniedReason(uid, fid)
+		data["tid"] = tid
+		data["post_level"] = post
+		data["reply_level"] = reply
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	if !forummodel.CanViewThread(uid, thread) {

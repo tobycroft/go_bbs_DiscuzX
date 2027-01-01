@@ -324,6 +324,34 @@ func (v *Viewer) CanAccess(fid int64) (int, bool) {
 	return required, v.UID > 0 && v.UserLevel() >= int64(required)
 }
 
+// AccessDeniedReason 版块访问被拒时的统一文案与附加字段。
+// 优先级：未登录先判 view_scope（登录要求），已登录后再判 User Level。
+func (v *Viewer) AccessDeniedReason(fid int64) (string, map[string]interface{}) {
+	scope := v.ViewScope(fid)
+	required, _, _ := v.ForumLevels(fid)
+	data := map[string]interface{}{
+		"fid":        fid,
+		"view_scope": scope,
+		"view_level": required,
+		"user_level": v.UserLevel(),
+		"can_access": false,
+	}
+	if v.UID <= 0 {
+		switch scope {
+		case 1:
+			return "该版块仅登录用户可访问", data
+		case 2:
+			return "该版块需要 LV1 及以上用户才能访问", data
+		}
+	}
+	return fmt.Sprintf("该版块需要 %d 级用户才能访问", required), data
+}
+
+// ForumAccessDeniedReason 按 uid 返回版块访问被拒时的统一文案与附加字段。
+func ForumAccessDeniedReason(uid, fid int64) (string, map[string]interface{}) {
+	return NewViewer(uid).AccessDeniedReason(fid)
+}
+
 // CanPost 发帖门槛。
 func (v *Viewer) CanPost(fid int64) (int, bool) {
 	_, required, _ := v.ForumLevels(fid)

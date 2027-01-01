@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"fmt"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -76,8 +75,10 @@ func searchAll(c *gin.Context) {
 	}
 	fid, _ := strconv.ParseInt(c.Query("fid"), 10, 64)
 	if fid > 0 {
-		if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
-			RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+		uid := BaseController.AuthUID(c)
+		if _, allowed := model.ForumAccessLevel(uid, fid); !allowed {
+			message, data := model.ForumAccessDeniedReason(uid, fid)
+			RET.Fail(c, 403, data, message)
 			return
 		}
 	}
@@ -196,7 +197,7 @@ func detail(c *gin.Context) {
 	uid := BaseController.AuthUID(c)
 	viewer := model.NewViewer(uid)
 	view, post, reply := viewer.ForumLevels(fid)
-	required, allowed := viewer.CanAccess(fid)
+	_, allowed := viewer.CanAccess(fid)
 	_, canPost := viewer.CanPost(fid)
 	forum["view_scope"] = viewer.ViewScope(fid)
 	forum["view_level"] = view
@@ -208,13 +209,7 @@ func detail(c *gin.Context) {
 	// 版主/管理员可指定帖子图标（前端据此展示图标选择器）。
 	forum["can_moderate"] = viewer.CanModerate(fid)
 	if !allowed {
-		scope := viewer.ViewScope(fid)
-		message := fmt.Sprintf("该版块需要 %d 级用户才能访问", required)
-		if scope == 1 {
-			message = "该版块仅登录用户可访问"
-		} else if scope == 2 {
-			message = "该版块需要 LV1 及以上用户才能访问"
-		}
+		message, _ := viewer.AccessDeniedReason(fid)
 		RET.Fail(c, 403, forum, message)
 		return
 	}
@@ -238,8 +233,9 @@ func threads(c *gin.Context) {
 	}
 	uid := BaseController.AuthUID(c)
 	viewer := model.NewViewer(uid)
-	if required, allowed := viewer.CanAccess(fid); !allowed {
-		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+	if _, allowed := viewer.CanAccess(fid); !allowed {
+		message, data := viewer.AccessDeniedReason(fid)
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	limit := 20
@@ -301,8 +297,10 @@ func searchForum(c *gin.Context) {
 		RET.Fail(c, 400, nil, "fid 参数错误")
 		return
 	}
-	if required, allowed := model.ForumAccessLevel(BaseController.AuthUID(c), fid); !allowed {
-		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "fid": fid}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+	uid := BaseController.AuthUID(c)
+	if _, allowed := model.ForumAccessLevel(uid, fid); !allowed {
+		message, data := model.ForumAccessDeniedReason(uid, fid)
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	keyword := c.Query("keyword")

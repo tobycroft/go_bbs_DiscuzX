@@ -97,8 +97,9 @@ func report(c *gin.Context) {
 		RET.Fail(c, 400, nil, "主题版块参数错误")
 		return
 	}
-	if required, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
-		RET.Fail(c, 403, map[string]interface{}{"view_level": required}, "无权访问该版块")
+	if _, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
+		message, data := forummodel.ForumAccessDeniedReason(uid, fid)
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	if forummodel.HasPendingReport(uid, tid, pid) {

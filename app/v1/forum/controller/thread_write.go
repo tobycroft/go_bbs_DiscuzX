@@ -157,8 +157,9 @@ func reply(c *gin.Context) {
 		RET.Fail(c, 400, nil, "主题版块参数错误")
 		return
 	}
-	if required, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
-		RET.Fail(c, 403, map[string]interface{}{"view_level": required, "user_level": forummodel.UserLevel(uid)}, fmt.Sprintf("该版块需要 %d 级用户才能访问", required))
+	if _, allowed := forummodel.ForumAccessLevel(uid, fid); !allowed {
+		message, data := forummodel.ForumAccessDeniedReason(uid, fid)
+		RET.Fail(c, 403, data, message)
 		return
 	}
 	if required, allowed := forummodel.ForumReplyLevel(uid, fid); !allowed {
