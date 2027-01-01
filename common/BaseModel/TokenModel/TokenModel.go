@@ -109,9 +109,10 @@ func Api_delete_byType(uid, Type interface{}) bool {
 func Api_insert(uid, token, Type interface{}) bool {
 	db := tuuz.Db().Table(table)
 	data := map[string]interface{}{
-		"uid":   uid,
-		"token": token,
-		"type":  Type,
+		"uid":      uid,
+		"token":    token,
+		"type":     Type,
+		"dateline": time.Now().Format("2006-01-02 15:04:05"),
 	}
 	db.Data(data)
 	_, err := db.Insert()
@@ -154,8 +155,9 @@ func deleteExpiredToken(uid, token interface{}, cacheKey string) {
 	}
 }
 
-// CleanExpiredTokens 批量清理过期 token，避免 token 表无限增长。
+// CleanExpiredTokens 批量清理过期 token，并为历史未记录 dateline 的会话补齐签发时间。
 func CleanExpiredTokens() {
+	_, _ = CommonModel.RawExec("UPDATE " + table + " SET dateline = NOW() WHERE dateline IS NULL")
 	_, _ = CommonModel.RawExec(
 		"DELETE FROM "+table+" WHERE dateline < DATE_SUB(NOW(), INTERVAL ? SECOND)",
 		int64(app_conf.TokenTTL/time.Second),
@@ -185,6 +187,12 @@ func Api_find(uid, token interface{}) gorose.Data {
 		return nil
 	}
 	issuedAt, _ := strconv.ParseInt(tokenField(rows[0]["issued_at"]), 10, 64)
+	if issuedAt <= 0 {
+		// 历史 token 的 dateline 为 NULL（升级前未写）：按当前时间补齐，避免所有旧会话被强制登出。
+		_, _ = CommonModel.RawExec(
+			"UPDATE "+table+" SET dateline = NOW() WHERE uid = ? AND token = ? AND dateline IS NULL", uid, token)
+		issuedAt = time.Now().Unix()
+	}
 	if isTokenExpired(issuedAt) {
 		deleteExpiredToken(uid, token, key)
 		return nil
@@ -201,6 +209,12 @@ func Api_find_type(uid, token, Type interface{}) gorose.Data {
 		return nil
 	}
 	issuedAt, _ := strconv.ParseInt(tokenField(rows[0]["issued_at"]), 10, 64)
+	if issuedAt <= 0 {
+		_, _ = CommonModel.RawExec(
+			"UPDATE "+table+" SET dateline = NOW() WHERE uid = ? AND token = ? AND type = ? AND dateline IS NULL",
+			uid, token, Type)
+		issuedAt = time.Now().Unix()
+	}
 	if isTokenExpired(issuedAt) {
 		return nil
 	}
