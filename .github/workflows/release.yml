@@ -63,6 +63,34 @@ jobs:
           files: |
             go_bbs_DiscuzX.tar.gz
 
+      # Turnstile 私密密钥以 GitHub Secret 为准；如配置了部署 SSH 密钥，
+      # 则在触发 TGW 升级前同步到线上 .env（restart.sh 从 .env 注入进程环境）。
+      - name: Sync Turnstile secret to server
+        env:
+          DEPLOY_KEY: ${{ secrets.BBS_DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ vars.BBS_DEPLOY_HOST || '10.20.1.2' }}
+          DEPLOY_USER: ${{ vars.BBS_DEPLOY_USER || 'root' }}
+          TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
+          TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ] || [ -z "$TURNSTILE_SECRET_KEY" ]; then
+            echo "BBS_DEPLOY_SSH_KEY 未配置，跳过自动同步；线上 .env 需保留 TURNSTILE_SECRET_KEY"
+            exit 0
+          fi
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          SITE_B64=$(printf '%s' "$TURNSTILE_SITE_KEY" | base64 -w0)
+          SECRET_B64=$(printf '%s' "$TURNSTILE_SECRET_KEY" | base64 -w0)
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "f=/www/wwwroot/go_bbs_DiscuzX/.env; \
+             sed -i '/^TURNSTILE_SITE_KEY=/d; /^TURNSTILE_SECRET_KEY=/d' \"\$f\"; \
+             printf 'TURNSTILE_SITE_KEY=%s\nTURNSTILE_SECRET_KEY=%s\n' \
+               \"\$(printf '%s' '$SITE_B64' | base64 -d)\" \
+               \"\$(printf '%s' '$SECRET_B64' | base64 -d)\" >> \"\$f\"; \
+             chmod 600 \"\$f\"; echo 'Turnstile config synced'"
+
       - name: Trigger deploy
         continue-on-error: true
         env:
