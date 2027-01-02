@@ -393,6 +393,15 @@ func spiderHome(c *gin.Context) {
 	}
 	site := loadSpiderSiteInfo()
 	origin := site.canonicalOrigin(spiderOrigin(c))
+	// 搜索引擎访问首页时直接展示完整 HTML 站点地图（独立公开缓存体系，不受登录态影响）。
+	// 缓存不可用时降级为原有版块列表，避免首页返回 503。
+	if body, status := forummodel.SitemapHTMLPage(origin, 1, "/", site.name, site.description); status == 200 {
+		c.Header("Cache-Control", "private, no-store, must-revalidate")
+		c.Header("Vary", "User-Agent")
+		c.Header("X-Robots-Tag", "index, follow")
+		c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(body))
+		return
+	}
 	forums := forummodel.LoadSpiderHome()
 	var b strings.Builder
 	b.WriteString("<h1>" + html.EscapeString(site.name) + "</h1>\n")

@@ -112,7 +112,12 @@ func sitemapHTML(c *gin.Context) {
 		}
 		page = n
 	}
-	body, status := forummodel.SitemapHTMLPage(sitemapBaseURL(c), page)
+	canonicalPath := "/"
+	if page > 1 {
+		canonicalPath = "/sitemap.html?page=" + strconv.Itoa(page)
+	}
+	title := "站点地图 - 第 " + strconv.Itoa(page) + " 页"
+	body, status := forummodel.SitemapHTMLPage(sitemapBaseURL(c), page, canonicalPath, title, "")
 	if status != 200 {
 		if status == 503 {
 			c.String(503, "sitemap temporarily unavailable")
