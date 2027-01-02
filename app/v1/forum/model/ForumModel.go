@@ -322,9 +322,10 @@ func buildDashboardThreads() ([]map[string]interface{}, error) {
 }
 
 // Api_dashboard_threads 只读缓存；后台未刷新到数据时返回空数组，不回源查库。
-func Api_dashboard_threads() []map[string]interface{} {
+// 按请求用户权限过滤，避免共享缓存泄露受限版块内容。
+func Api_dashboard_threads(viewer *Viewer) []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashThreads); ok {
-		return rows
+		return FilterDashboardRows(viewer, rows)
 	}
 	return []map[string]interface{}{}
 }
@@ -336,9 +337,9 @@ func buildDashboardReplies() ([]map[string]interface{}, error) {
 }
 
 // Api_dashboard_replies 只读缓存；后台未刷新到数据时返回空数组。
-func Api_dashboard_replies() []map[string]interface{} {
+func Api_dashboard_replies(viewer *Viewer) []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashReplies); ok {
-		return rows
+		return FilterDashboardRows(viewer, rows)
 	}
 	return []map[string]interface{}{}
 }
@@ -350,9 +351,9 @@ func buildDashboardHot() ([]map[string]interface{}, error) {
 }
 
 // Api_dashboard_hot 只读缓存；后台未刷新到数据时返回空数组。
-func Api_dashboard_hot() []map[string]interface{} {
+func Api_dashboard_hot(viewer *Viewer) []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashHot); ok {
-		return rows
+		return FilterDashboardRows(viewer, rows)
 	}
 	return []map[string]interface{}{}
 }
@@ -398,20 +399,20 @@ func buildDashboardImages() ([]map[string]interface{}, error) {
 }
 
 // Api_dashboard_images 只读缓存；后台未刷新到数据时返回空数组。
-func Api_dashboard_images() []map[string]interface{} {
+func Api_dashboard_images(viewer *Viewer) []map[string]interface{} {
 	if rows, ok := LoadCachedRows(cacheKeyDashImages); ok {
-		return rows
+		return FilterDashboardRows(viewer, rows)
 	}
 	return []map[string]interface{}{}
 }
 
 // Api_dashboard 聚合接口（兼容旧客户端）：内部复用四个独立函数。
-func Api_dashboard() map[string]interface{} {
+func Api_dashboard(viewer *Viewer) map[string]interface{} {
 	return map[string]interface{}{
-		"latest_threads": Api_dashboard_threads(),
-		"latest_replies": Api_dashboard_replies(),
-		"hot_topics":     Api_dashboard_hot(),
-		"latest_images":  Api_dashboard_images(),
+		"latest_threads": Api_dashboard_threads(viewer),
+		"latest_replies": Api_dashboard_replies(viewer),
+		"hot_topics":     Api_dashboard_hot(viewer),
+		"latest_images":  Api_dashboard_images(viewer),
 	}
 }
 

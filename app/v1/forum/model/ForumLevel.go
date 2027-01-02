@@ -79,7 +79,18 @@ func SetForumViewScope(fid int64, scope int64) error {
 	if scope < 0 || scope > 2 {
 		scope = 0
 	}
-	return SystemParamModel.Api_set_val(fmt.Sprintf(viewScopeKey, fid), strconv.FormatInt(scope, 10))
+	if err := SystemParamModel.Api_set_val(fmt.Sprintf(viewScopeKey, fid), strconv.FormatInt(scope, 10)); err != nil {
+		return err
+	}
+	invalidateForumPermissionCaches(fid)
+	return nil
+}
+
+// invalidateForumPermissionCaches 权限门槛变更后失效 Spider/看板缓存，
+// 避免旧缓存继续对外暴露已收紧版块的标题、正文与图片。
+func invalidateForumPermissionCaches(fid int64) {
+	InvalidateSpiderForum(fid)
+	ScheduleDashboardRefresh()
 }
 
 // ForumLevelsFromKV 在已持有系统参数快照时读取版块等级门槛。
@@ -112,6 +123,7 @@ func SetForumLevels(fid int64, view, post, reply int64) error {
 	if err := SystemParamModel.Api_set_val(fmt.Sprintf(replyLevelKey, fid), strconv.FormatInt(normalize(reply), 10)); err != nil {
 		return err
 	}
+	invalidateForumPermissionCaches(fid)
 	return nil
 }
 

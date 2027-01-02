@@ -108,20 +108,47 @@ func InvalidateSpiderThread(tid int64) {
 
 // LoadSpiderThread 优先读 Redis 原始数据包，未命中则从 MySQL 构建并回填。
 // 只返回 sitemap 收录范围内的公开主题；不存在或无权访问返回 nil。
+// 缓存命中也必须复核版块权限：后台调整 view_scope / view_level 后，
+// 6 小时的 Spider 缓存不能成为绕过权限泄露正文与附件的通道。
 func LoadSpiderThread(tid int64) *SpiderThreadData {
 	if tid <= 0 {
 		return nil
 	}
+	viewer := NewViewer(0)
 	var data SpiderThreadData
 	if Cache.GetJSON(spiderThreadKey(tid), &data) && data.Tid == tid {
+		if !spiderThreadAllowed(viewer, &data) {
+			return nil
+		}
 		return &data
 	}
 	dataPtr := buildSpiderThread(tid)
-	if dataPtr == nil {
+	if !spiderThreadAllowed(viewer, dataPtr) {
 		return nil
 	}
 	Cache.SetJSON(spiderThreadKey(tid), dataPtr, spiderThreadTTL)
 	return dataPtr
+}
+
+// spiderThreadAllowed 按游客权限判断 Spider 主题数据包是否可输出；
+// 缓存命中与回源构建共用同一判定，避免缓存成为权限绕过通道。
+func spiderThreadAllowed(viewer *Viewer, data *SpiderThreadData) bool {
+	if data == nil || data.Fid <= 0 {
+		return false
+	}
+	_, allowed := viewer.CanAccess(data.Fid)
+	return allowed
+}
+
+// spiderHomeAllowed 按游客权限过滤 Spider 首页缓存列表。
+func spiderHomeAllowed(viewer *Viewer, items []SpiderForumItem) []SpiderForumItem {
+	out := make([]SpiderForumItem, 0, len(items))
+	for _, item := range items {
+		if _, allowed := viewer.CanAccess(item.Fid); allowed {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 // buildSpiderThread 一次性从数据库读取主题、主贴正文、全部楼层正文与附件引用。
@@ -224,6 +251,7 @@ func buildSpiderThread(tid int64) *SpiderThreadData {
 }
 
 // LoadSpiderForum 读取公开版块可索引的主题列表（Redis 缓存，未命中回源并回填）。
+// 权限检查放在缓存读取之前，命中缓存同样受当前 view_scope / view_level 约束。
 func LoadSpiderForum(fid int64) (string, []SpiderListItem) {
 	if fid <= 0 {
 		return "", nil
@@ -265,10 +293,11 @@ func LoadSpiderForum(fid int64) (string, []SpiderListItem) {
 }
 
 // LoadSpiderHome 读取首页公开版块列表（Redis 缓存）。
+// 缓存命中时同样按当前游客权限过滤，避免权限收紧后首页仍列出受限版块。
 func LoadSpiderHome() []SpiderForumItem {
 	var items []SpiderForumItem
 	if Cache.GetJSON(spiderHomeKey, &items) {
-		return items
+		return spiderHomeAllowed(NewViewer(0), items)
 	}
 	rows, err := CommonModel.RawQuery("SELECT fid, name, description, threads, posts FROM "+forumTable+" ORDER BY display_order ASC, fid ASC LIMIT 200")
 	if err != nil {
@@ -299,6 +328,14 @@ func LoadSpiderHome() []SpiderForumItem {
 // InvalidateSpiderLists 版块/主题权限或元数据变化时失效首页与版块列表缓存。
 func InvalidateSpiderLists() {
 	Cache.Del(spiderHomeKey)
+}
+
+// InvalidateSpiderForum 失效单个版块的 Spider 列表缓存（权限门槛变更时调用）。
+func InvalidateSpiderForum(fid int64) {
+	if fid > 0 {
+		Cache.Del(spiderForumKey(fid))
+	}
+	InvalidateSpiderLists()
 }
 
 func spiderStr(v interface{}) string {

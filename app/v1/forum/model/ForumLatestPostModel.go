@@ -141,10 +141,11 @@ func RefreshForumLatestPosts() {
 
 // Api_forum_latest_posts 读取全站板块最新帖（key 为 fid 字符串）。
 // 优先走 Redis；未命中回源一次并回填，任何失败都返回空对象。
-func Api_forum_latest_posts() map[string]ForumLatestPost {
+// 共享缓存按当前用户权限过滤后再返回，避免泄露受限板块的最新帖标题。
+func Api_forum_latest_posts(viewer *Viewer) map[string]ForumLatestPost {
 	posts := map[string]ForumLatestPost{}
 	if Cache.GetJSON(cacheKeyForumLatestPosts, &posts) && len(posts) > 0 {
-		return posts
+		return FilterForumLatestPosts(viewer, posts)
 	}
 	built, err := buildForumLatestPosts()
 	if err != nil {
@@ -152,7 +153,7 @@ func Api_forum_latest_posts() map[string]ForumLatestPost {
 	}
 	if len(built) > 0 {
 		Cache.SetJSONPersist(cacheKeyForumLatestPosts, built)
-		return built
+		return FilterForumLatestPosts(viewer, built)
 	}
 	return posts
 }

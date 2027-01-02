@@ -163,24 +163,29 @@ func site(c *gin.Context) {
 }
 
 func dashboard(c *gin.Context) {
-	RET.Success(c, 0, model.Api_dashboard(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_dashboard(viewer), nil)
 }
 
 // 看板四个独立接口：各自只执行对应查询，便于并行加载与单独缓存。
 func dashboardThreads(c *gin.Context) {
-	RET.Success(c, 0, model.Api_dashboard_threads(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_dashboard_threads(viewer), nil)
 }
 
 func dashboardReplies(c *gin.Context) {
-	RET.Success(c, 0, model.Api_dashboard_replies(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_dashboard_replies(viewer), nil)
 }
 
 func dashboardHot(c *gin.Context) {
-	RET.Success(c, 0, model.Api_dashboard_hot(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_dashboard_hot(viewer), nil)
 }
 
 func dashboardImages(c *gin.Context) {
-	RET.Success(c, 0, model.Api_dashboard_images(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_dashboard_images(viewer), nil)
 }
 
 func detail(c *gin.Context) {
@@ -328,7 +333,8 @@ func searchForum(c *gin.Context) {
 // latestPosts 返回各板块最新一篇主题（key 为 fid 字符串），供前端填充板块行右侧。
 // 数据来自 Redis 缓存，异常时返回空对象，不影响版块树主流程。
 func latestPosts(c *gin.Context) {
-	RET.Success(c, 0, model.Api_forum_latest_posts(), nil)
+	viewer := model.NewViewer(BaseController.AuthUID(c))
+	RET.Success(c, 0, model.Api_forum_latest_posts(viewer), nil)
 }
 
 // latestThreads 全站新贴游标分页，供首页无限滚动加载。
