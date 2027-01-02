@@ -82,14 +82,13 @@ func SetForumViewScope(fid int64, scope int64) error {
 	if err := SystemParamModel.Api_set_val(fmt.Sprintf(viewScopeKey, fid), strconv.FormatInt(scope, 10)); err != nil {
 		return err
 	}
-	invalidateForumPermissionCaches(fid)
+	invalidateForumPermissionCaches()
 	return nil
 }
 
-// invalidateForumPermissionCaches 权限门槛变更后失效 Spider/看板缓存，
-// 避免旧缓存继续对外暴露已收紧版块的标题、正文与图片。
-func invalidateForumPermissionCaches(fid int64) {
-	InvalidateSpiderForum(fid)
+// invalidateForumPermissionCaches 权限门槛变更后刷新客户端看板缓存，
+// 使共享缓存上的按用户权限裁剪立即生效；Spider/Sitemap 不受客户端权限约束，无需失效。
+func invalidateForumPermissionCaches() {
 	ScheduleDashboardRefresh()
 }
 
@@ -123,7 +122,7 @@ func SetForumLevels(fid int64, view, post, reply int64) error {
 	if err := SystemParamModel.Api_set_val(fmt.Sprintf(replyLevelKey, fid), strconv.FormatInt(normalize(reply), 10)); err != nil {
 		return err
 	}
-	invalidateForumPermissionCaches(fid)
+	invalidateForumPermissionCaches()
 	return nil
 }
 

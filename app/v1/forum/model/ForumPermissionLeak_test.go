@@ -3,6 +3,8 @@ package model
 import (
 	"fmt"
 	"testing"
+
+	"main.go/extend/Cache"
 )
 
 // testPermissionViewer 构造不依赖 DB/Redis 的权限视图，用于验证读路径过滤逻辑。
@@ -75,32 +77,31 @@ func TestFilterForumLatestPostsByViewScope(t *testing.T) {
 	}
 }
 
-func TestSpiderCachePermissionRecheck(t *testing.T) {
-	scopes := map[int64]int{42: 1}
-	data := &SpiderThreadData{Tid: 100, Fid: 42, ContentHTML: "secret"}
-	if spiderThreadAllowed(testPermissionViewer(0, 0, scopes, nil), data) {
-		t.Fatal("guest must not read cached spider thread from restricted forum")
+// TestSpiderCacheIgnoresClientViewScope 确保客户端板块权限只作用于客户端读路径，
+// 不影响 Spider 缓存的收录与输出，避免 SEO 收录范围因后台权限设置而波动。
+func TestSpiderCacheIgnoresClientViewScope(t *testing.T) {
+	if Cache.Enabled() {
+		t.Skip("skip local cache test when Redis is enabled")
 	}
-	if !spiderThreadAllowed(testPermissionViewer(7, 1, scopes, nil), data) {
-		t.Fatal("logged-in user should read cached spider thread")
+	const tid int64 = 910001
+	Cache.SetJSON(spiderThreadKey(tid), &SpiderThreadData{Tid: tid, Fid: 42, Title: "受限板块主题"}, spiderThreadTTL)
+	Cache.SetJSON(spiderHomeKey, []SpiderForumItem{{Fid: 42, Name: "客户端受限版块"}}, spiderListTTL)
+	defer Cache.Del(spiderThreadKey(tid))
+	defer Cache.Del(spiderHomeKey)
+
+	got := LoadSpiderThread(tid)
+	if got == nil || got.Fid != 42 {
+		t.Fatalf("spider thread should ignore client view_scope, got %#v", got)
 	}
-	if spiderThreadAllowed(testPermissionViewer(0, 0, scopes, nil), nil) {
-		t.Fatal("nil thread data must be rejected")
-	}
-	if spiderThreadAllowed(testPermissionViewer(0, 0, scopes, nil), &SpiderThreadData{Tid: 100}) {
-		t.Fatal("thread without fid must be rejected")
+	home := LoadSpiderHome()
+	if len(home) != 1 || home[0].Fid != 42 {
+		t.Fatalf("spider home should ignore client view_scope, got %#v", home)
 	}
 
-	items := []SpiderForumItem{
-		{Fid: 10, Name: "公开版块"},
-		{Fid: 42, Name: "仅登录可见"},
-	}
-	guestHome := spiderHomeAllowed(testPermissionViewer(0, 0, scopes, nil), items)
-	if len(guestHome) != 1 || guestHome[0].Fid != 10 {
-		t.Fatalf("guest spider home = %#v, want only fid=10", guestHome)
-	}
-	memberHome := spiderHomeAllowed(testPermissionViewer(7, 1, scopes, nil), items)
-	if len(memberHome) != 2 {
-		t.Fatalf("member spider home = %#v, want 2", memberHome)
+	// 客户端看板仍必须按权限过滤
+	rows := []map[string]interface{}{{"tid": tid, "fid": 42, "title": "受限板块主题"}}
+	guest := FilterDashboardRows(testPermissionViewer(0, 0, map[int64]int{42: 1}, nil), rows)
+	if len(guest) != 0 {
+		t.Fatalf("guest dashboard must stay filtered: %#v", guest)
 	}
 }

@@ -145,7 +145,8 @@ func loadSitemapEntries(key string) ([]SitemapURL, bool) {
 }
 
 // RefreshSitemap 从 MySQL 重建 sitemap 索引数据并写入 Redis（带缓存 TTL）。
-// 只收录游客可访问的公开版块与公开主题；刷新失败时保留旧缓存不覆盖。
+// 面向搜索引擎全量收录版块与公开主题，不受客户端 view_scope / view_level 限制；
+// 刷新失败时保留旧缓存不覆盖。
 func RefreshSitemap() bool {
 	sitemapMu.Lock()
 	defer sitemapMu.Unlock()
@@ -167,7 +168,6 @@ func refreshSitemapLocked() (ok bool) {
 		oldPages = old.ThreadPages
 	}
 
-	viewer := NewViewer(0)
 	forumRows, err := CommonModel.RawQuery("SELECT fid, name, created_at, updated_at FROM " + forumTable + " ORDER BY fid ASC")
 	if err != nil {
 		Log.Dbrr(err, "sitemap forums")
@@ -180,9 +180,6 @@ func refreshSitemapLocked() (ok bool) {
 	for _, row := range forumRows {
 		fid, valid := ToInt64Export(row["fid"])
 		if !valid || fid <= 0 {
-			continue
-		}
-		if _, allowed := viewer.CanAccess(fid); !allowed {
 			continue
 		}
 		publicFids = append(publicFids, fid)
