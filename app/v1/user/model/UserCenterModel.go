@@ -24,6 +24,7 @@ func EnsureTables() {
 		updated_at DATETIME NOT NULL,
 		KEY idx_allow_search (allow_search)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`)
+	EnsurePasskeyTables()
 }
 
 // RecordHistory 记录浏览历史；用户关闭历史记录时跳过。

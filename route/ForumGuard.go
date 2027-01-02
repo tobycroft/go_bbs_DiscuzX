@@ -24,7 +24,8 @@ func ForumGuard() gin.HandlerFunc {
 			path = c.Request.URL.Path
 		}
 		switch path {
-		case "/v1/", "/v1/auth/captcha", "/v1/auth/login", "/v1/auth/logout", "/v1/forum/site",
+		case "/v1/", "/v1/auth/captcha", "/v1/auth/login", "/v1/auth/logout",
+			"/v1/auth/passkey/login/options", "/v1/auth/passkey/login/verify", "/v1/forum/site",
 			"/v1/collector/ingest", "/v1/collector/tid-exists", "/v1/collector/all-tids":
 			// collector 接口是采集器机机调用，论坛关闭时也必须放行，
 			// 否则采集端全量对账/补推会被 503 拦下，漏帖无法自动修复。

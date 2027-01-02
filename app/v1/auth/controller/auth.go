@@ -104,6 +104,9 @@ func AuthController(route *gin.RouterGroup) {
 	route.POST("/register", register)
 	route.POST("/login", login)
 	route.POST("/logout", logout)
+	// 通行密钥（MFA）登录：免 Turnstile，走 WebAuthn 挑战-签名。
+	route.POST("/passkey/login/options", passkeyLoginOptions)
+	route.POST("/passkey/login/verify", passkeyLoginVerify)
 }
 
 // turnstileSiteKey 返回公开的 Turnstile 站点密钥，供 Web/APP 动态渲染控件。
