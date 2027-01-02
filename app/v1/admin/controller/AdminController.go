@@ -356,8 +356,18 @@ func updateSitemapSettings(c *gin.Context) {
 	}
 	ttl, err := strconv.Atoi(strings.TrimSpace(adminBodyValue(c, body, "cache_ttl")))
 	if err != nil || !forummodel.ValidSitemapTTL(ttl) {
-		RET.Fail(c, 400, nil, "缓存时长需为 60~604800 秒")
+		RET.Fail(c, 400, nil, fmt.Sprintf("缓存时长需为 %d~%d 秒", forummodel.SitemapTTLMin, forummodel.SitemapTTLMax))
 		return
+	}
+	// 单个子 sitemap 链接数：未传时保持原值。
+	pageSize := forummodel.SitemapPageSize()
+	if raw := strings.TrimSpace(adminBodyValue(c, body, "page_size")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || !forummodel.ValidSitemapPageSize(n) {
+			RET.Fail(c, 400, nil, fmt.Sprintf("单个 Sitemap 链接数需为 %d~%d", forummodel.SitemapPageSizeMin, forummodel.SitemapPageSizeMax))
+			return
+		}
+		pageSize = n
 	}
 	// 站点地址：未传时保持原值；传空字符串表示按请求域名自动生成。
 	baseURL := forummodel.SitemapBaseURL()
@@ -368,7 +378,7 @@ func updateSitemapSettings(c *gin.Context) {
 	} else if v, exists := c.GetQuery("base_url"); exists {
 		baseURL = v
 	}
-	if !forummodel.UpdateSitemapSettings(ttl, baseURL) {
+	if !forummodel.UpdateSitemapSettings(ttl, baseURL, pageSize) {
 		RET.Fail(c, 400, nil, "站点地址格式错误：仅支持 http/https 地址，例如 https://stb.tuuz.cc")
 		return
 	}

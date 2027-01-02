@@ -19,13 +19,17 @@ import (
 const (
 	SitemapKeyCacheTTL = "sitemap_cache_ttl"
 	SitemapKeyBaseURL  = "sitemap_base_url"
+	SitemapKeyPageSize = "sitemap_page_size"
 
 	SitemapTTLDefault = 3600
 	SitemapTTLMin     = 60
 	SitemapTTLMax     = 604800
 
-	// SitemapThreadPageSize 每个子 sitemap 的 URL 数量，远低于协议上限 50,000。
-	SitemapThreadPageSize = 20000
+	// SitemapThreadPageSizeDefault 每个子 sitemap 的默认 URL 数量，后台可配置。
+	SitemapThreadPageSizeDefault = 20000
+	// SitemapPageSizeMin / Max 单个子 sitemap 链接数范围，上限与 Sitemap 协议 50,000 条保持一致。
+	SitemapPageSizeMin = 500
+	SitemapPageSizeMax = 50000
 )
 
 const (
@@ -102,20 +106,55 @@ func ValidSitemapTTL(ttl int) bool {
 	return ttl >= SitemapTTLMin && ttl <= SitemapTTLMax
 }
 
+// ValidSitemapPageSize 校验单个子 sitemap 可容纳的链接数量。
+func ValidSitemapPageSize(n int) bool {
+	return n >= SitemapPageSizeMin && n <= SitemapPageSizeMax
+}
+
+// NormalizeSitemapPageSize 归一化后台配置的每页链接数，非法或越界回退默认值。
+func NormalizeSitemapPageSize(raw interface{}) int {
+	if raw == nil {
+		return SitemapThreadPageSizeDefault
+	}
+	text := ""
+	switch v := raw.(type) {
+	case []byte:
+		text = string(v)
+	default:
+		text = fmt.Sprint(raw)
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || !ValidSitemapPageSize(n) {
+		return SitemapThreadPageSizeDefault
+	}
+	return n
+}
+
+// SitemapPageSize 读取后台配置的单个子 sitemap 链接数上限。
+func SitemapPageSize() int {
+	if raw := SystemParamModel.Api_find_val(SitemapKeyPageSize); raw != nil {
+		return NormalizeSitemapPageSize(raw)
+	}
+	return SitemapThreadPageSizeDefault
+}
+
 // SitemapSettings 后台回显配置。
 func SitemapSettings() map[string]interface{} {
 	return map[string]interface{}{
-		"cache_ttl": SitemapCacheTTL(),
-		"base_url":  SitemapBaseURL(),
-		"min_ttl":   SitemapTTLMin,
-		"max_ttl":   SitemapTTLMax,
-		"page_size": SitemapThreadPageSize,
+		"cache_ttl":         SitemapCacheTTL(),
+		"base_url":          SitemapBaseURL(),
+		"page_size":         SitemapPageSize(),
+		"min_ttl":           SitemapTTLMin,
+		"max_ttl":           SitemapTTLMax,
+		"min_page_size":     SitemapPageSizeMin,
+		"max_page_size":     SitemapPageSizeMax,
+		"default_page_size": SitemapThreadPageSizeDefault,
 	}
 }
 
-// UpdateSitemapSettings 保存缓存时长与站点地址。
-func UpdateSitemapSettings(ttl int, baseURL string) bool {
-	if !ValidSitemapTTL(ttl) {
+// UpdateSitemapSettings 保存缓存时长、站点地址与单个子 sitemap 链接数上限。
+func UpdateSitemapSettings(ttl int, baseURL string, pageSize int) bool {
+	if !ValidSitemapTTL(ttl) || !ValidSitemapPageSize(pageSize) {
 		return false
 	}
 	normalized, ok := NormalizeSitemapBaseURL(baseURL)
@@ -125,7 +164,10 @@ func UpdateSitemapSettings(ttl int, baseURL string) bool {
 	if err := SystemParamModel.Api_set_val(SitemapKeyCacheTTL, strconv.Itoa(ttl)); err != nil {
 		return false
 	}
-	return SystemParamModel.Api_set_val(SitemapKeyBaseURL, normalized) == nil
+	if err := SystemParamModel.Api_set_val(SitemapKeyBaseURL, normalized); err != nil {
+		return false
+	}
+	return SystemParamModel.Api_set_val(SitemapKeyPageSize, strconv.Itoa(pageSize)) == nil
 }
 
 func loadSitemapMeta() (SitemapMeta, bool) {
@@ -162,6 +204,7 @@ func refreshSitemapLocked() (ok bool) {
 	}()
 	ttl := SitemapCacheTTL()
 	ttlDuration := time.Duration(ttl) * time.Second
+	pageSize := SitemapPageSize()
 
 	oldPages := 0
 	if old, exists := loadSitemapMeta(); exists {
@@ -201,11 +244,11 @@ func refreshSitemapLocked() (ok bool) {
 		}
 		threadCount, _ = ToInt64Export(rawCount)
 		if threadCount > 0 {
-			threadPages = int((threadCount + int64(SitemapThreadPageSize) - 1) / int64(SitemapThreadPageSize))
+			threadPages = int((threadCount + int64(pageSize) - 1) / int64(pageSize))
 			var cursor int64
 			actualPages := 0
 			for page := 1; page <= threadPages; page++ {
-				pageArgs := append(append([]interface{}{}, args...), cursor, SitemapThreadPageSize)
+				pageArgs := append(append([]interface{}{}, args...), cursor, pageSize)
 				rows, queryErr := CommonModel.RawQuery(
 					"SELECT tid, COALESCE(lastpost, dateline) AS lastmod FROM "+threadTable+
 						" WHERE "+where+" AND tid > ? ORDER BY tid ASC LIMIT ?", pageArgs...)
@@ -234,7 +277,7 @@ func refreshSitemapLocked() (ok bool) {
 				}
 				Cache.SetJSON(sitemapThreadsKey(page), entries, ttlDuration)
 				actualPages = page
-				if len(rows) < SitemapThreadPageSize {
+				if len(rows) < pageSize {
 					break
 				}
 			}
@@ -258,7 +301,7 @@ func refreshSitemapLocked() (ok bool) {
 		ForumCount:  len(forums) - 1,
 		ThreadCount: threadCount,
 		ThreadPages: threadPages,
-		PageSize:    SitemapThreadPageSize,
+		PageSize:    pageSize,
 	}
 	Cache.SetJSON(sitemapMetaKey, meta, ttlDuration)
 	sitemapLastRefreshAt = now
@@ -446,7 +489,8 @@ func SitemapStatus() map[string]interface{} {
 	out := map[string]interface{}{
 		"cache_ttl":       SitemapCacheTTL(),
 		"base_url":        SitemapBaseURL(),
-		"page_size":       SitemapThreadPageSize,
+		"page_size":       SitemapPageSize(),
+		"page_size_used":  0,
 		"redis_enabled":   Cache.Enabled(),
 		"last_refresh_at": int64(0),
 		"last_refresh_ok": false,
@@ -468,6 +512,7 @@ func SitemapStatus() map[string]interface{} {
 		out["thread_pages"] = meta.ThreadPages
 		out["forum_count"] = meta.ForumCount
 		out["cache_ttl_used"] = meta.CacheTTL
+		out["page_size_used"] = meta.PageSize
 	} else if sitemapLastRefreshAt > 0 {
 		out["last_refresh_at"] = sitemapLastRefreshAt
 		out["last_refresh_ok"] = sitemapLastRefreshOK

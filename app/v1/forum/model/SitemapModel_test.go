@@ -109,3 +109,38 @@ func TestSitemapThreadWhere(t *testing.T) {
 		t.Fatalf("where=%q args=%v", where, args)
 	}
 }
+
+func TestValidSitemapPageSize(t *testing.T) {
+	for _, n := range []int{SitemapPageSizeMin, 1000, SitemapThreadPageSizeDefault, SitemapPageSizeMax} {
+		if !ValidSitemapPageSize(n) {
+			t.Fatalf("ValidSitemapPageSize(%d) = false, want true", n)
+		}
+	}
+	for _, n := range []int{-1, 0, SitemapPageSizeMin - 1, SitemapPageSizeMax + 1, 100000} {
+		if ValidSitemapPageSize(n) {
+			t.Fatalf("ValidSitemapPageSize(%d) = true, want false", n)
+		}
+	}
+}
+
+func TestNormalizeSitemapPageSize(t *testing.T) {
+	cases := []struct {
+		raw  interface{}
+		want int
+	}{
+		{nil, SitemapThreadPageSizeDefault},
+		{"", SitemapThreadPageSizeDefault},
+		{"abc", SitemapThreadPageSizeDefault},
+		{"499", SitemapThreadPageSizeDefault},
+		{"50001", SitemapThreadPageSizeDefault},
+		{500, 500},
+		{"1000", 1000},
+		{" 50000 ", 50000},
+		{[]byte("8000"), 8000},
+	}
+	for _, tc := range cases {
+		if got := NormalizeSitemapPageSize(tc.raw); got != tc.want {
+			t.Fatalf("NormalizeSitemapPageSize(%#v) = %d, want %d", tc.raw, got, tc.want)
+		}
+	}
+}
