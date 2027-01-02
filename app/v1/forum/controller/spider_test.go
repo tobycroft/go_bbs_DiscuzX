@@ -75,7 +75,8 @@ func TestSpiderHTMLPage(t *testing.T) {
 		`rel="canonical" href="https://b.tuuz.cc/thread/1"`,
 		`<meta name="google-site-verification" content="abc" />`,
 		"<h1>内容</h1>",
-		`<footer class="site-footer"><a href="https://b.tuuz.cc/">搜同社区</a> · 搜同社区站点描述</footer>`,
+		`<footer class="site-footer"><a href="https://b.tuuz.cc/">搜同社区</a> · 搜同社区站点描述`,
+		`<a href="https://b.tuuz.cc/sitemap.html">站点地图</a></footer>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("页面缺少 %q", want)

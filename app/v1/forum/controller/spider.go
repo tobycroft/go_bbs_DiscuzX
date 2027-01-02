@@ -341,7 +341,8 @@ func spiderHTMLPageWithSite(site spiderSiteInfo, origin, title, description, can
 	b.WriteString("\n</head>\n<body>\n")
 	b.WriteString(body)
 	b.WriteString("\n<footer class=\"site-footer\"><a href=\"" + html.EscapeString(origin+"/") + "\">" +
-		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description))
+		html.EscapeString(site.name) + "</a> · " + html.EscapeString(site.description) +
+		" · <a href=\"" + html.EscapeString(origin+"/sitemap.html") + "\">站点地图</a>")
 	if icp := strings.TrimSpace(site.seo[systemparam.SeoKeyICP]); icp != "" {
 		b.WriteString(" · " + html.EscapeString(icp))
 	}

@@ -15,6 +15,7 @@ func SitemapController(router *gin.Engine) {
 	router.GET("/sitemap.xml", sitemapIndex)
 	router.GET("/sitemap-forums.xml", sitemapForums)
 	router.GET("/sitemap-threads/:page", sitemapThreads)
+	router.GET("/sitemap.html", sitemapHTML)
 }
 
 // sitemapBaseURL 优先用后台配置的站点地址，未配置时按当前请求域名推导。
@@ -96,4 +97,29 @@ func sitemapThreads(c *gin.Context) {
 		return
 	}
 	c.Data(200, "application/xml; charset=utf-8", []byte(body))
+}
+
+// sitemapHTML 输出 HTML 版站点地图：给搜索引擎与普通用户提供一条稳定的站内发现通道。
+// 分页通过 ?page=N 指定，与 XML sitemap 共用 CDN 短缓存，不受 UA 分流影响。
+func sitemapHTML(c *gin.Context) {
+	setSitemapCache(c)
+	page := 1
+	if raw := strings.TrimSpace(c.Query("page")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			c.String(404, "sitemap not found")
+			return
+		}
+		page = n
+	}
+	body, status := forummodel.SitemapHTMLPage(sitemapBaseURL(c), page)
+	if status != 200 {
+		if status == 503 {
+			c.String(503, "sitemap temporarily unavailable")
+		} else {
+			c.String(404, "sitemap not found")
+		}
+		return
+	}
+	c.Data(200, "text/html; charset=utf-8", []byte(body))
 }
