@@ -22,11 +22,12 @@ const (
 )
 
 var (
-	ErrNotConfigured = errors.New("通行密钥未配置")
-	ErrInvalidSession = errors.New("验证会话已过期或无效")
-	mu       sync.Mutex
-	instance *webauthn.WebAuthn
-	initErr  error
+	ErrNotConfigured     = errors.New("通行密钥未配置")
+	ErrInvalidSession    = errors.New("验证会话已过期或无效")
+	ErrUnknownCredential = errors.New("credential not found")
+	mu                   sync.Mutex
+	instance             *webauthn.WebAuthn
+	initErr              error
 )
 
 // Instance 返回按当前 RP 配置构造的 WebAuthn 实例（环境变量启动时确定，只需构造一次）。

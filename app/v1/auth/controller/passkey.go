@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,6 +27,19 @@ type passkeyLoginVerifyReq struct {
 	Session  string          `json:"session"`
 	Response json.RawMessage `json:"response"`
 	Client   string          `json:"client"`
+}
+
+// passkeyCodeUnknownCredential 表示服务端已不存在该凭据（被删除、重置或数据库迁移等）。
+// 客户端仅在收到此码时调用 WebAuthn Signal API 清理本地残留密钥，避免误删有效密钥。
+const passkeyCodeUnknownCredential = 4101
+
+// passkeyLoginFailureCode 只在服务端明确按 credential_id 查不到凭据时返回专用码，
+// 避免把签名错误、用户 handle 不匹配、账号禁用等误判成「可删本地密钥」。
+func passkeyLoginFailureCode(err error, credentialMissing bool) int {
+	if credentialMissing && errors.Is(err, Passkey.ErrUnknownCredential) {
+		return passkeyCodeUnknownCredential
+	}
+	return 400
 }
 
 // passkeyLoginOptions 生成 discoverable（免用户名）通行密钥挑战；不要求 Turnstile。
@@ -54,10 +68,16 @@ func passkeyLoginVerify(c *gin.Context) {
 		RET.Fail(c, 400, nil, "缺少通行密钥响应")
 		return
 	}
+	credentialMissing := false
 	handler := func(rawID, userHandle []byte) (webauthn.User, error) {
+		_, credUID, _, found := usermodel.PasskeyByCredentialID(rawID)
+		if !found {
+			credentialMissing = true
+			return nil, Passkey.ErrUnknownCredential
+		}
 		uid, err := uidFromHandle(userHandle)
-		if err != nil {
-			return nil, err
+		if err != nil || uid != credUID {
+			return nil, fmt.Errorf("invalid user handle")
 		}
 		u := model.Api_find(uid)
 		if u == nil {
@@ -68,6 +88,10 @@ func passkeyLoginVerify(c *gin.Context) {
 	}
 	user, cred, err := Passkey.FinishDiscoverableLogin(req.Session, req.Response, handler)
 	if err != nil {
+		if passkeyLoginFailureCode(err, credentialMissing) == passkeyCodeUnknownCredential {
+			RET.Fail(c, passkeyCodeUnknownCredential, nil, "该通行密钥已在服务端失效，请改用密码登录")
+			return
+		}
 		RET.Fail(c, 400, nil, "通行密钥验证失败")
 		return
 	}

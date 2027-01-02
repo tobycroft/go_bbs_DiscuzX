@@ -10,8 +10,10 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/go-webauthn/webauthn/webauthn"
 	authcontroller "main.go/app/v1/auth/controller"
 	usermodel "main.go/app/v1/user/model"
+	"main.go/common/BaseController"
 	"main.go/common/BaseModel/TokenModel"
 	"main.go/extend/Passkey"
 )
@@ -96,5 +98,55 @@ func TestPasskeyLoginVerifyRejectsBadSession(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
 	if body.Code == 0 {
 		t.Fatal("无效会话不应通过通行密钥验证")
+	}
+}
+
+// TestPasskeyListAndDeleteReturnCredentialID 验证列表与删除接口下发 credential_id，
+// 供客户端调用 WebAuthn Signal API 清理浏览器/系统凭据管理器中的失效密钥。
+func TestPasskeyListAndDeleteReturnCredentialID(t *testing.T) {
+	requireTestDB(t)
+	usermodel.EnsurePasskeyTables()
+	m := createTestMember(t, "pass_123456")
+	t.Cleanup(func() { usermodel.DeletePasskeysByUID(m.uid) })
+
+	cred := &webauthn.Credential{
+		ID: []byte("zz_authtest_credential_" + strconv.FormatInt(m.uid, 10)),
+		Authenticator: webauthn.Authenticator{
+			SignCount: 1,
+		},
+	}
+	id, err := usermodel.InsertPasskey(m.uid, "测试密钥", cred)
+	if err != nil {
+		t.Fatalf("插入测试密钥失败: %v", err)
+	}
+	wantID := usermodel.PasskeyCredentialID(m.uid, id)
+	if wantID == "" {
+		t.Fatal("应能查到新插入密钥的 credential_id")
+	}
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	authed := r.Group("/v1/user", BaseController.LoginedController())
+	authed.GET("/passkeys", passkeys)
+	authed.DELETE("/passkeys/:id", passkeyDelete)
+	uidStr := strconv.FormatInt(m.uid, 10)
+	token := issueTestToken(t, m.uid, authcontroller.LoginChannelWeb)
+
+	listResp := doRequest(r, http.MethodGet, "/v1/user/passkeys", uidStr, token, nil)
+	if listResp.Code != 0 {
+		t.Fatalf("列表应成功，实际 %+v", listResp)
+	}
+	rawList, _ := json.Marshal(listResp.Data)
+	if !strings.Contains(string(rawList), `"credential_id":"`+wantID+`"`) {
+		t.Fatalf("列表应包含 credential_id，实际 %s", rawList)
+	}
+
+	delResp := doRequest(r, http.MethodDelete, "/v1/user/passkeys/"+strconv.FormatInt(id, 10), uidStr, token, nil)
+	if delResp.Code != 0 {
+		t.Fatalf("删除应成功，实际 %+v", delResp)
+	}
+	rawDel, _ := json.Marshal(delResp.Data)
+	if !strings.Contains(string(rawDel), `"credential_id":"`+wantID+`"`) {
+		t.Fatalf("删除响应应包含 credential_id，实际 %s", rawDel)
 	}
 }

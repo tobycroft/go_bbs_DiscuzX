@@ -101,24 +101,40 @@ func PasskeyByCredentialID(id []byte) (rowID int64, uid int64, cred webauthn.Cre
 	return rowID, uid, cred, true
 }
 
-// PasskeyRows 返回前端可展示的密钥列表（绝不包含公钥/私钥材料）。
+// PasskeyRows 返回前端可展示的密钥列表（不含公钥/私钥材料）。
+// credential_id 仅作凭据标识符，供删除后调用 WebAuthn Signal API 清理本地残留。
 func PasskeyRows(uid int64) []map[string]interface{} {
 	rows, err := CommonModel.RawQuery(
-		"SELECT id, name, sign_count, created_at, last_used_at FROM "+passkeyTable+" WHERE uid = ? ORDER BY id DESC", uid)
+		"SELECT id, credential_id, name, sign_count, created_at, last_used_at FROM "+passkeyTable+" WHERE uid = ? ORDER BY id DESC", uid)
 	if err != nil {
 		return []map[string]interface{}{}
 	}
 	out := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		out = append(out, map[string]interface{}{
-			"id":           row["id"],
-			"name":         row["name"],
-			"created_at":   row["created_at"],
-			"last_used_at": row["last_used_at"],
-			"sign_count":   row["sign_count"],
+			"id":            row["id"],
+			"credential_id": row["credential_id"],
+			"name":          row["name"],
+			"created_at":    row["created_at"],
+			"last_used_at":  row["last_used_at"],
+			"sign_count":    row["sign_count"],
 		})
 	}
 	return out
+}
+
+// PasskeyCredentialID 按 uid+id 查询凭据标识符，供删除接口返回给客户端做 Signal API 清理。
+func PasskeyCredentialID(uid, id int64) string {
+	if uid <= 0 || id <= 0 {
+		return ""
+	}
+	rows, err := CommonModel.RawQuery(
+		"SELECT credential_id FROM "+passkeyTable+" WHERE uid = ? AND id = ? LIMIT 1", uid, id)
+	if err != nil || len(rows) == 0 {
+		return ""
+	}
+	s, _ := rows[0]["credential_id"].(string)
+	return s
 }
 
 // InsertPasskey 保存新注册的通行密钥；名称为空时按序号生成默认名。

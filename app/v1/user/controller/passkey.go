@@ -111,9 +111,14 @@ func passkeyDelete(c *gin.Context) {
 		RET.Fail(c, 400, nil, "id 参数错误")
 		return
 	}
+	// 删除前先取 credential_id，供客户端调用 WebAuthn Signal API 清理本地残留密钥。
+	credentialID := usermodel.PasskeyCredentialID(uid, id)
 	if !usermodel.DeletePasskey(uid, id) {
 		RET.Fail(c, 404, nil, "密钥不存在")
 		return
 	}
-	RET.Success(c, 0, map[string]interface{}{"list": usermodel.PasskeyRows(uid)}, "密钥已删除")
+	RET.Success(c, 0, map[string]interface{}{
+		"credential_id": credentialID,
+		"list":          usermodel.PasskeyRows(uid),
+	}, "密钥已删除")
 }
