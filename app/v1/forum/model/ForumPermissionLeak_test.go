@@ -56,19 +56,21 @@ func TestFilterDashboardRowsByViewLevel(t *testing.T) {
 
 func TestFilterForumLatestPostsByViewScope(t *testing.T) {
 	posts := map[string]ForumLatestPost{
-		"10": {TID: 1, FID: 10, Title: "公开帖"},
-		"42": {TID: 2, FID: 42, Title: "仅登录可见"},
+		"10":  {TID: 1, FID: 10, Title: "公开帖"},
+		"42":  {TID: 2, FID: 42, Title: "仅登录可见"},
+		"386": {TID: 3, FID: 418, Title: "公开子帖冒泡到受限父版块"},
+		"12":  {TID: 4, FID: 42, Title: "受限子帖冒泡到公开父版块"},
 	}
-	scopes := map[int64]int{42: 1}
+	scopes := map[int64]int{42: 1, 386: 1}
 	guest := FilterForumLatestPosts(testPermissionViewer(0, 0, scopes, nil), posts)
 	if len(guest) != 1 || guest["10"].Title != "公开帖" {
 		t.Fatalf("guest latest posts = %#v, want only fid=10", guest)
 	}
 	member := FilterForumLatestPosts(testPermissionViewer(7, 1, scopes, nil), posts)
-	if len(member) != 2 {
-		t.Fatalf("member latest posts = %#v, want 2", member)
+	if len(member) != 4 {
+		t.Fatalf("member latest posts = %#v, want 4", member)
 	}
-	if len(posts) != 2 {
+	if len(posts) != 4 {
 		t.Fatalf("source map mutated: %#v", posts)
 	}
 }

@@ -35,14 +35,18 @@ func FilterForumLatestPosts(viewer *Viewer, posts map[string]ForumLatestPost) ma
 	}
 	out := make(map[string]ForumLatestPost, len(posts))
 	for key, post := range posts {
-		fid := post.FID
-		if fid <= 0 {
-			if n, err := strconv.ParseInt(key, 10, 64); err == nil {
-				fid = n
-			}
-		}
-		if _, allowed := viewer.CanAccess(fid); !allowed {
+		keyFID, err := strconv.ParseInt(key, 10, 64)
+		if err != nil || keyFID <= 0 {
 			continue
+		}
+		if _, allowed := viewer.CanAccess(keyFID); !allowed {
+			continue
+		}
+		// 子版块的最新帖会冒泡到父版块 key 下，帖子实际所属版块也必须允许访问。
+		if post.FID > 0 {
+			if _, allowed := viewer.CanAccess(post.FID); !allowed {
+				continue
+			}
 		}
 		out[key] = post
 	}
